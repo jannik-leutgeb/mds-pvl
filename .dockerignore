@@ -1,0 +1,6 @@
+# Only send what the images need
+*
+!services/
+!shared/
+**/__pycache__
+**/*.pyc

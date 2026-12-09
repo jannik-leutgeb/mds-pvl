@@ -1,0 +1,17 @@
+# Short interval, questions are rare in a demo
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: query-api
+    static_configs:
+      - targets: ["query-api:8000"]
+
+  - job_name: qdrant
+    static_configs:
+      - targets: ["qdrant:6333"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

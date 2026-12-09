@@ -1,0 +1,10 @@
+# Personal notes
+notes/
+
+# Secrets and fetched data
+.env
+data/
+
+.DS_Store
+__pycache__/
+*.pyc
