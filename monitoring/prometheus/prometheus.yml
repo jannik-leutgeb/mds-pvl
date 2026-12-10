@@ -8,6 +8,18 @@ scrape_configs:
     static_configs:
       - targets: ["query-api:8000"]
 
+  - job_name: fetcher
+    static_configs:
+      - targets: ["fetcher:9100"]
+
+  # finds every replica through Docker's DNS
+  - job_name: embedder
+    dns_sd_configs:
+      - names: ["embedder"]
+        type: A
+        port: 9100
+        refresh_interval: 10s
+
   - job_name: qdrant
     static_configs:
       - targets: ["qdrant:6333"]

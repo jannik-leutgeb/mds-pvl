@@ -1,3 +1,5 @@
 qdrant-client==1.20.0
 requests==2.34.2
 redis==8.2.0
+pypdf==7.3.1
+prometheus-client==0.26.0

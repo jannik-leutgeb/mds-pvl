@@ -23,7 +23,7 @@ x-app: &app
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-embedder-build: &embedder-build
-  image: ${IMAGE_PREFIX:-lecture-rag}-embedder:${IMAGE_TAG:-0.4.1}
+  image: ${IMAGE_PREFIX:-lecture-rag}-embedder:${IMAGE_TAG:-0.5.0}
   build:
     context: .
     dockerfile: services/embedder/Dockerfile
@@ -84,38 +84,52 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # the only service that gets the Drive API key
   fetcher:
-    <<: *app
-    image: ${IMAGE_PREFIX:-lecture-rag}-fetcher:${IMAGE_TAG:-0.4.1}
+    image: ${IMAGE_PREFIX:-lecture-rag}-fetcher:${IMAGE_TAG:-0.5.0}
     build:
       context: .
       dockerfile: services/fetcher/Dockerfile
     environment:
       SOURCES_DIR: /sources
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SYNC_INTERVAL: ${SYNC_INTERVAL:-900}
       REPO_URL: ${REPO_URL:-https://github.com/maeddes/hft-26-winter.git}
       REPO_BRANCH: ${REPO_BRANCH:-main}
+      REPO_INCLUDE: ${REPO_INCLUDE:-README.md,tutorials/*.md,code/README.md,code/TWELVE-FACTOR.md}
+      GDRIVE_FOLDER_ID: ${GDRIVE_FOLDER_ID:-}
+      GDRIVE_API_KEY: ${GDRIVE_API_KEY:-}
+      GDRIVE_API_URL: ${GDRIVE_API_URL:-https://www.googleapis.com/drive/v3}
+      FETCH_VIDEO: ${FETCH_VIDEO:-false}
     volumes:
       - sources:/sources
+      - ${DRIVE_PATH:-./drive}:/sources/local:ro   # slides when GDRIVE_API_KEY is empty
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
 
   embedder:
-    <<: [*app, *embedder-build]
+    <<: *embedder-build
     environment:
       <<: *app-env
-      REPO_INCLUDE: ${REPO_INCLUDE:-README.md,tutorials/*.md,code/README.md,code/TWELVE-FACTOR.md}
+      CLAIM_IDLE_MS: ${CLAIM_IDLE_MS:-60000}
+      MAX_ATTEMPTS: ${MAX_ATTEMPTS:-3}
     volumes:
       - sources:/sources:ro
+      - ${DRIVE_PATH:-./drive}:/sources/local:ro
     depends_on:
-      fetcher:
-        condition: service_completed_successfully
       model-init:
         condition: service_completed_successfully
       qdrant:
         condition: service_healthy
       redis:
         condition: service_healthy
+    restart: unless-stopped
 
   query-api:
-    image: ${IMAGE_PREFIX:-lecture-rag}-query-api:${IMAGE_TAG:-0.4.1}
+    image: ${IMAGE_PREFIX:-lecture-rag}-query-api:${IMAGE_TAG:-0.5.0}
     build:
       context: .
       dockerfile: services/query-api/Dockerfile
@@ -133,9 +147,23 @@ services:
       CACHE_ENABLED: ${CACHE_ENABLED:-true}
       CACHE_THRESHOLD: ${CACHE_THRESHOLD:-0.96}
       CACHE_TTL: ${CACHE_TTL:-86400}
+      PUBLIC_URL: http://localhost:${QUERY_API_PORT:-8000}
+    volumes:
+      - sources:/sources:ro   # slides for /files
+      - ${DRIVE_PATH:-./drive}:/sources/local:ro
     depends_on:
       embedder:
-        condition: service_completed_successfully
+        condition: service_started
+      redis:
+        condition: service_healthy
+    # healthy once the index has content, which takes minutes on a fresh volume
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15m
+      start_interval: 5s
     restart: unless-stopped
 
   # Open WebUI, talking only to the query API. Everything that would call the LLM

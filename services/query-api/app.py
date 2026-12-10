@@ -18,11 +18,14 @@ import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from pathlib import Path
+from urllib.parse import quote, urlparse
 
+import redis
 import requests
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from openai import OpenAI, OpenAIError
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, Field
@@ -50,6 +53,10 @@ MODEL_LIST_TTL = float(rc.env("MODEL_LIST_TTL", "60"))
 LLM_IS_LOCAL_OLLAMA = LLM_BASE_URL.rstrip("/") == f"{rc.OLLAMA_URL}/v1"
 
 COLLECTION = rc.collection_name()
+# where the browser reaches this API, for the slide links
+PUBLIC_URL = rc.env("PUBLIC_URL", "http://localhost:8000").rstrip("/")
+DRIVE_DIR = Path(rc.env("SOURCES_DIR", "/sources")) / "drive"
+LOCAL_DIR = Path(rc.env("SOURCES_DIR", "/sources")) / "local"   # DRIVE_PATH without an API key
 SOURCES_MARKER = "\n\n---\n**Sources**"
 RELATED_MARKER = "\n\n---\n**Related material**"
 SYSTEM_PROMPT = """\
@@ -304,10 +311,20 @@ def source_list(hits, answer: str) -> list[dict]:
             "section": hit.payload["section"],
             "source_type": hit.payload["source_type"],
             "session_date": hit.payload.get("session_date"),
-            "url": hit.payload["url"],
+            "url": link(hit.payload),
         }
         for n, hit in enumerate(hits, 1)
     ]
+
+
+def link(payload: dict) -> str:
+    """Slides link to our own copy, because Drive's viewer can't open a page."""
+    path, page = payload.get("path", ""), payload.get("page")
+    if path.startswith("drive/") and page:
+        return f"{PUBLIC_URL}/files/{quote(path.removeprefix('drive/'))}#page={page}"
+    if path.startswith("local/") and page:
+        return f"{PUBLIC_URL}/local-files/{quote(path.removeprefix('local/'))}#page={page}"
+    return payload["url"]
 
 
 def sources_markdown(sources: list[dict], cached: CacheHit | None = None) -> str:
@@ -368,7 +385,38 @@ def status():
         "llm_models": available_models(),
         "llm_host": urlparse(LLM_BASE_URL).netloc,  # host only, never the key
         "cache": cache_info,
+        "ingestion": ingestion_status(),
     }
+
+
+def ingestion_status() -> dict:
+    try:
+        r = cache.redis
+        groups = {g["name"].decode() if isinstance(g["name"], bytes) else g["name"]: g
+                  for g in r.xinfo_groups(rc.INGEST_STREAM)}
+        group = groups.get(rc.INGEST_GROUP, {})
+        consumers = r.xinfo_consumers(rc.INGEST_STREAM, rc.INGEST_GROUP) if group else []
+        fetch = {k.decode(): json.loads(v) for k, v in r.hgetall(rc.FETCH_STATUS_KEY).items()}
+        return {"lag": group.get("lag"), "pending": group.get("pending"),
+                "workers": sum(1 for c in consumers if c["idle"] < 60_000),
+                "dead_letters": r.xlen(rc.DEAD_LETTER_STREAM), "sources": fetch}
+    except redis.RedisError as exc:
+        return {"error": str(exc)}
+
+
+@app.post("/sync", status_code=202)
+def request_sync():
+    """Asks the fetcher to sync now instead of waiting for SYNC_INTERVAL."""
+    try:
+        cache.redis.lpush(rc.FETCH_TRIGGER_KEY, int(time.time()))
+    except redis.RedisError as exc:
+        raise HTTPException(503, "Redis unavailable") from exc
+    return {"requested": True}
+
+
+# the downloaded slides, for the page links
+app.mount("/files", StaticFiles(directory=DRIVE_DIR, check_dir=False), name="files")
+app.mount("/local-files", StaticFiles(directory=LOCAL_DIR, check_dir=False), name="local-files")
 
 
 # Plain JSON API, for scripts and tests

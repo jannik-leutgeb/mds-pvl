@@ -1,6 +1,6 @@
 # Lecture RAG
 
-Ask questions about the content of the *Modern Distributed Systems* lecture and get answers that cite their sources: the section of the lecture notes or tutorial they came from. Everything runs locally with Docker Compose. PVL project.
+Ask questions about the content of the *Modern Distributed Systems* lecture and get answers that cite their sources: the section of the lecture notes or tutorial, or the slide, opened at the right page. Everything runs locally with Docker Compose. PVL project.
 
 ## Run
 
@@ -30,7 +30,28 @@ Then open:
 | Prometheus | <http://localhost:9090> |
 | Qdrant | <http://localhost:6333/dashboard> |
 
-On a fresh start, the chat UI comes up once the index is built, which takes a few minutes. If a port is taken, change it in `.env`.
+On a fresh start, the chat UI comes up once the index has content, which takes a few minutes. If a port is taken, change it in `.env`.
+
+### Slides
+
+The slides come from the lecture's Google Drive folder. There are two ways to get them in:
+
+- **Without an API key** (default): download the PDFs from the [Drive folder](https://drive.google.com/drive/folders/1XDFBGt3_kw2rOLEt2ncjO4XFYBhNZnhD) and put them into `./drive` (or the folder set in `DRIVE_PATH`). The fetcher picks up new, changed and removed files on its next sync, or right away with `POST /sync` (see [Try it](#try-it)).
+- **With an API key:** set `GDRIVE_API_KEY` in `.env`, and the fetcher syncs the Drive folder on its own. `./drive` is then not used.
+
+To get an API key (free, no billing account needed):
+
+1. Open the [Google Cloud console](https://console.cloud.google.com) and create a project.
+2. Under *APIs & Services → Library*, enable the **Google Drive API**.
+3. Under *APIs & Services → Credentials*, choose *Create credentials → API key* and copy the key.
+4. Optionally, edit the key and restrict it to the Google Drive API.
+5. Put it into `.env` as `GDRIVE_API_KEY` and restart the fetcher:
+
+```bash
+docker compose up -d fetcher
+```
+
+The folder is public, so no OAuth is needed.
 
 ### Where the models run
 
@@ -71,19 +92,61 @@ curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
   | jq -r '.choices[0].message.content'
 ```
 
-After the lecture repo changed, fetch it again:
+Ingestion runs in the background and can be poked at.
+
+Sync now instead of waiting for `SYNC_INTERVAL` (15 min):
 
 ```bash
-docker compose run --rm fetcher
+curl -X POST localhost:8000/sync
 ```
 
-Then index it. Unchanged files are skipped:
+See the backlog, workers, dead letters and the last sync per source:
 
 ```bash
-docker compose run --rm embedder
+curl -s localhost:8000/status | jq .ingestion
 ```
 
-The Grafana dashboard shows all of this live: requests, cache hits and latency per step.
+Stop the worker and sync. The events wait in the stream:
+
+```bash
+docker compose stop embedder
+```
+
+```bash
+curl -X POST localhost:8000/sync
+```
+
+Start it again, and the backlog drains:
+
+```bash
+docker compose start embedder
+```
+
+Scale out. Prometheus finds every replica on its own:
+
+```bash
+docker compose up -d --scale embedder=3 embedder
+```
+
+Kill the worker holding a job, and another one takes it over after `CLAIM_IDLE_MS`. This shows which consumer holds which event:
+
+```bash
+docker compose exec redis redis-cli XPENDING rag:ingest embedders - + 10
+```
+
+Then kill that consumer's container:
+
+```bash
+docker kill <container of that consumer>
+```
+
+Events that failed for good:
+
+```bash
+docker compose exec redis redis-cli XRANGE rag:ingest:dead - +
+```
+
+The Grafana dashboard shows all of this live: requests, cache hits, latency per step, stream lag and worker jobs.
 
 ## Configuration
 
@@ -91,7 +154,8 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
 
 - **Chat model.** `LLM_MODEL` is the default. The model picker in the chat lists every chat model installed in Ollama, so a model added with `ollama pull` shows up within a minute. `LLM_MODELS` fixes the list instead.
 - **Where the models run:** see [above](#where-the-models-run).
-- **Sources.** `REPO_URL`, `REPO_BRANCH` and `REPO_INCLUDE` (which files of the repo).
+- **Sources.** `REPO_URL`, `REPO_BRANCH` and `REPO_INCLUDE` (which files of the repo), `GDRIVE_FOLDER_ID`, `GDRIVE_API_KEY` and `DRIVE_PATH` (see [Slides](#slides)), `SYNC_INTERVAL` in seconds. Recordings are not indexed (`FETCH_VIDEO=false`).
+- **Workers.** `CLAIM_IDLE_MS` (60000) is how long a job may run before another worker takes it over, so keep it above the longest job. `MAX_ATTEMPTS` (3) is how often a failing event is retried before it goes to the dead-letter stream.
 - **Cache.** `CACHE_ENABLED` (true), `CACHE_THRESHOLD` (0.96), `CACHE_TTL` in seconds (86400), `REDIS_MAXMEMORY` (256mb). To empty the cache:
 
   ```bash
@@ -106,8 +170,10 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
 
 ## Data and secrets
 
-- Secrets (the Grafana password, a cloud API key) are only in `.env`, which is git-ignored.
-- Nothing from the lecture material is in this repo. The fetcher downloads it into the `sources` volume.
+- Secrets (the Grafana password, API keys) are only in `.env`, which is git-ignored.
+- The Drive API key only goes to the fetcher, in a request header, never in a URL or log line.
+- Nothing from the lecture material is in this repo. Files in `./drive` are git-ignored; the services only mount the folder read-only. Everything the fetcher downloads (repo, Drive PDFs) goes into the `sources` volume.
+- The query API serves the slides on localhost, so that citations can open the right page.
 - Chat history is in the `chat-ui-data` volume, cached answers in `redis-data`, metrics in `prometheus-data` (kept 15 days).
 - This deletes all of it, including the index and, with the Ollama container, the models:
 
@@ -119,9 +185,12 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
 
 ```mermaid
 flowchart LR
-  GH[GitHub<br/>maeddes/hft-26-winter] -->|git clone / fetch| F[fetcher]
+  GH[GitHub<br/>maeddes/hft-26-winter] -->|git fetch| F[fetcher]
+  GD[Google Drive<br/>or ./drive] -->|Drive API v3<br/>or folder| F
   F --> V[(volume: sources)]
-  V --> E[embedder]
+  F -->|one event per change| S[[Redis Stream<br/>rag:ingest]]
+  S -->|consumer group| E[embedder × N]
+  V --> E
   E -->|embed| OL[(Ollama<br/>container or native)]
   E -->|upsert| QD[(Qdrant)]
   U[Browser] --> FE[Open WebUI :8085]
@@ -132,36 +201,58 @@ flowchart LR
   Q <-->|semantic cache<br/>vector search| R[(Redis)]
   E -->|bump corpus version| R
   P[Prometheus :9090] -->|scrape /metrics| Q
-  P -->|scrape| QD
+  P -->|scrape| F & E & QD
   G[Grafana :3000] --> P
 ```
 
 | Service | What it does |
 |---|---|
 | `frontend` | Open WebUI, no login, talks only to the query API |
-| `query-api` | Answers questions (FastAPI). Speaks the OpenAI chat completions API to the UI and to the LLM, plus `/ask` and `/status` |
-| `fetcher` | Clones or updates the course repo in the `sources` volume, then exits |
-| `embedder` | Chunks, embeds and writes to Qdrant, then exits |
+| `query-api` | Answers questions (FastAPI). Speaks the OpenAI chat completions API to the UI and to the LLM, plus `/ask`, `/sync`, `/status` and `/files` for the slides |
+| `fetcher` | Mirrors the repo and the Drive PDFs into the `sources` volume (or watches `./drive`) and publishes one event per changed file |
+| `embedder` | Scalable worker: chunks, embeds and writes to Qdrant |
 | `qdrant` | Vector store |
-| `redis` | Semantic cache and corpus version |
+| `redis` | Event stream, semantic cache, corpus version and locks |
 | `model-init` | Pulls missing models through Ollama's API, then exits |
 | `ollama` | Only with `COMPOSE_PROFILES=ollama` |
 | `prometheus`, `grafana` | Metrics and the dashboard |
 
-Compose starts things in order with `depends_on` conditions: models and the repo first, then Redis and Qdrant, then the embedder. The query API starts once indexing is done and only reports healthy if the index has content. The chat UI waits for that.
+Compose starts things in order with `depends_on` conditions: models, then Redis and Qdrant, then fetcher and embedder. The query API only reports healthy once the index has content, and the chat UI waits for that.
 
 The query API offers each chat model of the LLM endpoint as its own model, `lecture-rag/<model>`, so the model picker in any OpenAI-compatible chat UI chooses which LLM answers. Follow-up questions work: retrieval uses the previous question too. Open WebUI's own background features (titles, tags, follow-up suggestions, its own RAG, web search) are off, since each would trigger another slow LLM call.
 
-### Indexing
+### Ingestion
 
-The fetcher clones or updates the repo; then the embedder indexes it. Running both again is safe:
+The fetcher only detects changes; the embedders do the expensive part. They are decoupled by a Redis Stream, so either side can be down, slow or scaled without the other noticing.
 
-- Files whose checksum is already indexed are skipped.
-- For a changed file, the new chunks are written before the old ones are deleted, so a question never finds the file missing.
-- Files that left the repo are removed from the index.
-- If anything changed, the embedder bumps the corpus version in Redis, which invalidates cached answers.
+```mermaid
+sequenceDiagram
+  participant F as fetcher
+  participant S as Redis Stream rag:ingest
+  participant E1 as embedder 1
+  participant E2 as embedder 2
+  participant Q as Qdrant
+  F->>F: sync repo + Drive, compare with manifest
+  F->>S: XADD upsert / delete / reconcile
+  S->>E1: XREADGROUP (consumer group "embedders")
+  E1->>Q: chunk, embed, upsert, delete old version
+  E1->>S: XACK (only after success)
+  Note over E1: crashes mid-job → event stays pending
+  E2->>S: XAUTOCLAIM after CLAIM_IDLE_MS
+  E2->>Q: same work again (idempotent)
+```
 
-Markdown is split by heading, and each chunk links to its GitHub anchor.
+Delivery is at-least-once, so every step has to be safe to repeat:
+
+- A worker acknowledges an event only after it is done. If it dies, another worker claims the event after `CLAIM_IDLE_MS`.
+- Chunk IDs are derived from the file's checksum, and files that are already indexed are skipped. The new version of a file is written before the old one is deleted.
+- The fetcher publishes events before saving its manifest, so a crash in between only means duplicate events.
+- On startup, the fetcher publishes every file once, plus a reconcile event per source. That rebuilds a wiped index and removes files that disappeared.
+- A source that can't be listed (network down, no API key) is skipped, never treated as empty.
+- A per-source lock in Redis (30 s, renewed while the job runs) keeps two workers off the same file. The lock of a killed worker just expires.
+- If Ollama, Qdrant or Redis are unreachable, the event is retried indefinitely. Other errors are retried `MAX_ATTEMPTS` times, then the event goes to `rag:ingest:dead`.
+
+**Chunking.** Markdown is split by heading and linked to the GitHub anchor. PDFs become one chunk per slide, cited as "Slide 12: …" and linked to that page of the PDF (Drive's viewer can't open a given page). Repeated slides like the agenda are indexed once. Four of the eight decks are mostly images and contribute little, since there is no OCR.
 
 ### Semantic cache
 
@@ -175,7 +266,7 @@ Many students ask the same question in different words. The question gets embedd
 
 ### Metrics
 
-The query API exposes metrics at `/metrics`. Qdrant is scraped too.
+The query API exposes metrics at `/metrics`, the fetcher and every embedder on port 9100. Qdrant is scraped too.
 
 | Metric | Meaning |
 |---|---|
@@ -187,6 +278,10 @@ The query API exposes metrics at `/metrics`. Qdrant is scraped too.
 | `rag_retrieval_top_score` | Score of the best chunk; low values hint at questions the material doesn't cover |
 | `rag_llm_errors_total{model}` | Failed LLM calls |
 | `rag_cache_entries`, `rag_index_chunks`, `rag_corpus_version` | State of cache and index |
+| `fetch_runs_total{source, status}`, `fetch_changes_total{source, change}` | Sync runs and changed files |
+| `fetch_last_success_timestamp_seconds{source}`, `fetch_files{source}` | Freshness and size of each source |
+| `ingest_jobs_total{op, outcome}`, `ingest_job_seconds{kind}` | Worker jobs and their duration |
+| `ingest_stream_lag`, `ingest_stream_pending`, `ingest_dead_letters` | Backlog of the consumer group |
 
 ## Versions
 

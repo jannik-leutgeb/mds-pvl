@@ -27,6 +27,21 @@ EMBED_BATCH_SIZE = int(env("EMBED_BATCH_SIZE", "16"))
 REDIS_URL = env("REDIS_URL", "redis://redis:6379/0")
 # Bumped on every index change. Part of the cache key, so it invalidates old answers.
 CORPUS_VERSION_KEY = "rag:corpus_version"
+
+# Ingestion: one event per changed file, consumed by the embedder group
+INGEST_STREAM = "rag:ingest"
+DEAD_LETTER_STREAM = "rag:ingest:dead"
+INGEST_GROUP = "embedders"
+FETCH_TRIGGER_KEY = "rag:fetch:trigger"   # LPUSH to sync now
+FETCH_STATUS_KEY = "rag:fetch:status"     # last sync per source
+# A change to any of those metadata fields, e.g. a file renamed in Drive, means
+# re-indexing even if the content is the same.
+META_FIELDS = ("kind", "path", "title", "source_type", "session_date", "url")
+
+
+def meta(entry: dict) -> dict:
+    return {k: entry.get(k) or None for k in META_FIELDS}
+METRICS_PORT = int(env("METRICS_PORT", "9100"))
 # Ollama unloads models after 5 minutes by default, reloading takes seconds
 EMBED_KEEP_ALIVE = env("EMBED_KEEP_ALIVE", "30m")
 
