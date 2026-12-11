@@ -85,7 +85,7 @@ llm = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT, ma
 cache = SemanticCache(
     url=rc.REDIS_URL,
     version_key=rc.CORPUS_VERSION_KEY,
-    threshold=float(rc.env("CACHE_THRESHOLD", "0.96")),
+    threshold=float(rc.env("CACHE_THRESHOLD", "0.90")),
     ttl=int(rc.env("CACHE_TTL", "86400")),
     enabled=rc.env("CACHE_ENABLED", "true").lower() == "true",
 )
@@ -227,7 +227,8 @@ def prepare(query: str, model: str, top_k: int, cacheable: bool) -> Prepared:
         p.cache_state = "skip"   # follow-ups depend on the conversation
     elif cache.enabled:
         try:
-            p.corpus = cache.corpus_version()
+            # a new embedding model never meets answers cached with the old one
+            p.corpus = f"{rc.EMBED_MODEL}:{cache.corpus_version()}"
             hit, similarity = timed(timings, "cache", cache.lookup, vector, model, p.corpus)
             p.similarity = similarity
             if similarity is not None:
@@ -318,12 +319,18 @@ def source_list(hits, answer: str) -> list[dict]:
 
 
 def link(payload: dict) -> str:
-    """Slides link to our own copy, because Drive's viewer can't open a page."""
-    path, page = payload.get("path", ""), payload.get("page")
-    if path.startswith("drive/") and page:
-        return f"{PUBLIC_URL}/files/{quote(path.removeprefix('drive/'))}#page={page}"
-    if path.startswith("local/") and page:
-        return f"{PUBLIC_URL}/local-files/{quote(path.removeprefix('local/'))}#page={page}"
+    """Slides and recordings link to our own copy, opened at the cited page or
+    second. Drive's viewer can do neither."""
+    path = payload.get("path", "")
+    if payload.get("page"):
+        fragment = f"#page={payload['page']}"
+    elif payload.get("start") is not None:
+        fragment = f"#t={int(payload['start'])}"  # HTML media fragment
+    else:
+        return payload["url"]
+    for prefix, route in (("drive/", "files"), ("local/", "local-files")):
+        if path.startswith(prefix):
+            return f"{PUBLIC_URL}/{route}/{quote(path.removeprefix(prefix))}{fragment}"
     return payload["url"]
 
 
@@ -389,16 +396,24 @@ def status():
     }
 
 
+def group_status(r: redis.Redis, stream: str, group_name: str) -> dict:
+    try:
+        groups = {g["name"].decode() if isinstance(g["name"], bytes) else g["name"]: g
+                  for g in r.xinfo_groups(stream)}
+    except redis.ResponseError:  # stream not created yet
+        groups = {}
+    group = groups.get(group_name, {})
+    consumers = r.xinfo_consumers(stream, group_name) if group else []
+    return {"lag": group.get("lag"), "pending": group.get("pending"),
+            "workers": sum(1 for c in consumers if c["idle"] < 60_000)}
+
+
 def ingestion_status() -> dict:
     try:
         r = cache.redis
-        groups = {g["name"].decode() if isinstance(g["name"], bytes) else g["name"]: g
-                  for g in r.xinfo_groups(rc.INGEST_STREAM)}
-        group = groups.get(rc.INGEST_GROUP, {})
-        consumers = r.xinfo_consumers(rc.INGEST_STREAM, rc.INGEST_GROUP) if group else []
         fetch = {k.decode(): json.loads(v) for k, v in r.hgetall(rc.FETCH_STATUS_KEY).items()}
-        return {"lag": group.get("lag"), "pending": group.get("pending"),
-                "workers": sum(1 for c in consumers if c["idle"] < 60_000),
+        return {**group_status(r, rc.INGEST_STREAM, rc.INGEST_GROUP),
+                "transcription": group_status(r, rc.TRANSCRIBE_STREAM, rc.TRANSCRIBE_GROUP),
                 "dead_letters": r.xlen(rc.DEAD_LETTER_STREAM), "sources": fetch}
     except redis.RedisError as exc:
         return {"error": str(exc)}

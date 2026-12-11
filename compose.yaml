@@ -15,7 +15,7 @@ x-app: &app
   restart: "no"
   environment: &app-env
     OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-    EMBED_MODEL: ${EMBED_MODEL:-qwen3-embedding:0.6b}
+    EMBED_MODEL: ${EMBED_MODEL:-embeddinggemma:300m}
     EMBED_KEEP_ALIVE: ${EMBED_KEEP_ALIVE:-30m}
     QDRANT_URL: http://qdrant:6333
     REDIS_URL: redis://redis:6379/0
@@ -23,7 +23,7 @@ x-app: &app
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-embedder-build: &embedder-build
-  image: ${IMAGE_PREFIX:-lecture-rag}-embedder:${IMAGE_TAG:-0.5.0}
+  image: ${IMAGE_PREFIX:-lecture-rag}-embedder:${IMAGE_TAG:-0.6.0}
   build:
     context: .
     dockerfile: services/embedder/Dockerfile
@@ -86,7 +86,7 @@ services:
 
   # the only service that gets the Drive API key
   fetcher:
-    image: ${IMAGE_PREFIX:-lecture-rag}-fetcher:${IMAGE_TAG:-0.5.0}
+    image: ${IMAGE_PREFIX:-lecture-rag}-fetcher:${IMAGE_TAG:-0.6.0}
     build:
       context: .
       dockerfile: services/fetcher/Dockerfile
@@ -128,8 +128,32 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Only busy with FETCH_VIDEO=true. Loads the Whisper model on its first job.
+  transcriber:
+    image: ${IMAGE_PREFIX:-lecture-rag}-transcriber:${IMAGE_TAG:-0.6.0}
+    build:
+      context: .
+      dockerfile: services/transcriber/Dockerfile
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      SOURCES_DIR: /sources
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small.en}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float32}
+      WHISPER_THREADS: ${WHISPER_THREADS:-0}
+      CLAIM_IDLE_MS: ${CLAIM_IDLE_MS:-60000}
+      MAX_ATTEMPTS: ${MAX_ATTEMPTS:-3}
+    volumes:
+      - sources:/sources
+      - ${DRIVE_PATH:-./drive}:/sources/local:ro
+      - whisper-models:/models
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   query-api:
-    image: ${IMAGE_PREFIX:-lecture-rag}-query-api:${IMAGE_TAG:-0.5.0}
+    image: ${IMAGE_PREFIX:-lecture-rag}-query-api:${IMAGE_TAG:-0.6.0}
     build:
       context: .
       dockerfile: services/query-api/Dockerfile
@@ -145,7 +169,7 @@ services:
       LLM_MODEL_EXCLUDE: ${LLM_MODEL_EXCLUDE:-embed|rerank|whisper|tts|transcribe|moderation|dall-e|image}
       TOP_K: ${TOP_K:-6}
       CACHE_ENABLED: ${CACHE_ENABLED:-true}
-      CACHE_THRESHOLD: ${CACHE_THRESHOLD:-0.96}
+      CACHE_THRESHOLD: ${CACHE_THRESHOLD:-0.90}
       CACHE_TTL: ${CACHE_TTL:-86400}
       PUBLIC_URL: http://localhost:${QUERY_API_PORT:-8000}
     volumes:
@@ -245,6 +269,7 @@ volumes:
   ollama-models:
   qdrant-data:
   sources:
+  whisper-models:
   chat-ui-data:
   redis-data:
   prometheus-data:

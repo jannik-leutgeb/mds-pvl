@@ -2,8 +2,9 @@
 
 Compares the question's embedding with earlier questions (Redis vector search).
 If one is close enough, its answer is reused without retrieval or LLM call.
-Only entries from the same chat model and corpus version match, and they expire
-after a TTL. If Redis is down, the cache is skipped for a while.
+Only entries from the same chat model, embedding model and corpus version
+match, and they expire after a TTL. If Redis is down, the cache is skipped for
+a while.
 """
 
 import hashlib

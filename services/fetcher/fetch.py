@@ -30,6 +30,7 @@ log = logging.getLogger("fetcher")
 
 SOURCES_DIR = Path(rc.env("SOURCES_DIR", "/sources"))
 MANIFEST = SOURCES_DIR / "manifest.json"
+TRANSCRIPTS_DIR = SOURCES_DIR / "transcripts"  # written by the transcriber
 SYNC_INTERVAL = int(rc.env("SYNC_INTERVAL", "900"))
 
 REPO_URL = rc.env("REPO_URL", "https://github.com/maeddes/hft-26-winter.git")
@@ -45,7 +46,8 @@ FETCH_VIDEO = rc.env("FETCH_VIDEO", "false").lower() == "true"
 DRIVE_DIR = SOURCES_DIR / "drive"
 # Without an API key, the slides are read from DRIVE_PATH, mounted here in every service
 LOCAL_DRIVE = SOURCES_DIR / "local"
-DRIVE_TYPES = {"application/pdf": "pdf"} | ({"video/mp4": "video"} if FETCH_VIDEO else {})
+# slides and recordings are separate sources, so the slides never wait for video downloads
+KINDS = {"pdf": ("drive", "application/pdf", ".pdf"), "video": ("recording", "video/mp4", ".mp4")}
 
 RUNS = Counter("fetch_runs_total", "Sync runs per source", ["source", "status"])
 CHANGES = Counter("fetch_changes_total", "Detected changes", ["source", "change"])
@@ -152,12 +154,22 @@ def drive_get(url: str, **kwargs) -> requests.Response:
     return response
 
 
-def list_drive(previous: dict[str, dict]) -> dict[str, dict]:
+def md5(path: Path) -> str:
+    h = hashlib.md5()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def list_drive(previous: dict[str, dict], kind: str) -> dict[str, dict]:
+    prefix, mime, suffix = KINDS[kind]
     if not GDRIVE_FOLDER_ID:
         raise SourceUnavailable("GDRIVE_FOLDER_ID not set")
     listing, token = [], None
     while True:
-        params = {"q": f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false", "pageSize": 1000,
+        params = {"q": f"'{GDRIVE_FOLDER_ID}' in parents and trashed = false and mimeType = '{mime}'",
+                  "pageSize": 1000,
                   "fields": "nextPageToken, files(id, name, mimeType, md5Checksum, modifiedTime, size)"}
         if token:
             params["pageToken"] = token
@@ -173,11 +185,8 @@ def list_drive(previous: dict[str, dict]) -> dict[str, dict]:
     DRIVE_DIR.mkdir(parents=True, exist_ok=True)
     files = {}
     for f in listing:
-        kind = DRIVE_TYPES.get(f.get("mimeType"))
-        if not kind:
-            continue
-        source_id = f"drive:{f['id']}"
-        local = DRIVE_DIR / f"{f['id']}.{'pdf' if kind == 'pdf' else 'mp4'}"
+        source_id = f"{prefix}:{f['id']}"
+        local = DRIVE_DIR / f"{f['id']}{suffix}"
         known = previous.get(source_id, {})
         entry = {
             "kind": kind,
@@ -192,30 +201,31 @@ def list_drive(previous: dict[str, dict]) -> dict[str, dict]:
         if known.get("md5") == entry["md5"] and local.is_file():
             files[source_id] = {**entry, "checksum": known["checksum"]}  # unchanged: no download
             continue
-        try:
-            download(f["id"], local)
-        except (requests.RequestException, SourceUnavailable) as exc:
-            log.warning("drive: download of %s failed, retrying next run: %s", f["name"], exc)
-            if known and local.is_file():
-                files[source_id] = known  # keep the old version for now
-            continue
+        # downloaded before the fetcher was restarted, but not in the manifest yet
+        if not (local.is_file() and md5(local) == entry["md5"]):
+            try:
+                download(f["id"], local)
+            except (requests.RequestException, SourceUnavailable) as exc:
+                log.warning("%s: download of %s failed, retrying next run: %s", prefix, f["name"], exc)
+                if known and local.is_file():
+                    files[source_id] = known  # keep the old version for now
+                continue
+            log.info("%s: downloaded %s", prefix, f["name"])
         files[source_id] = {**entry, "checksum": sha256(local)}
-        log.info("drive: downloaded %s", f["name"])
-    log.info("drive: %d files", len(files))
+    log.info("%s: %d files", prefix, len(files))
     return files
 
 
-def list_local_drive(previous: dict[str, dict]) -> dict[str, dict]:
+def list_local_drive(previous: dict[str, dict], kind: str) -> dict[str, dict]:
+    prefix, _, suffix = KINDS[kind]
     if not LOCAL_DRIVE.is_dir():
         raise SourceUnavailable(f"no GDRIVE_API_KEY and {LOCAL_DRIVE} is not mounted")
-    kinds = {".pdf": "pdf"} | ({".mp4": "video"} if FETCH_VIDEO else {})
     folder_url = f"https://drive.google.com/drive/folders/{GDRIVE_FOLDER_ID}" if GDRIVE_FOLDER_ID else ""
     files = {}
     for path in sorted(LOCAL_DRIVE.iterdir()):
-        kind = kinds.get(path.suffix.lower())
-        if not kind or not path.is_file() or path.name.startswith("."):
+        if path.suffix.lower() != suffix or not path.is_file() or path.name.startswith("."):
             continue
-        source_id = "drive:local-" + hashlib.sha1(path.name.encode()).hexdigest()[:12]
+        source_id = f"{prefix}:local-" + hashlib.sha1(path.name.encode()).hexdigest()[:12]
         stat = path.stat()
         entry = {
             "kind": kind,
@@ -231,7 +241,7 @@ def list_local_drive(previous: dict[str, dict]) -> dict[str, dict]:
         # hash only what changed; size and mtime are enough to tell
         checksum = known["checksum"] if known.get("stamp") == entry["stamp"] else sha256(path)
         files[source_id] = {**entry, "checksum": checksum}
-    log.info("drive: %d files in %s", len(files), LOCAL_DRIVE)
+    log.info("%s: %d files in %s", prefix, len(files), LOCAL_DRIVE)
     return files
 
 
@@ -245,14 +255,27 @@ def download(file_id: str, target: Path) -> None:
 
 
 def publish(r: redis.Redis, event: dict) -> None:
-    r.xadd(rc.INGEST_STREAM, {k: v for k, v in event.items() if v is not None},
-           maxlen=10000, approximate=True)
+    video = event.get("op") == "upsert" and event.get("kind") == "video"
+    r.xadd(rc.TRANSCRIBE_STREAM if video else rc.INGEST_STREAM,
+           {k: v for k, v in event.items() if v is not None}, maxlen=10000, approximate=True)
+
+
+def remove_orphan_transcripts(recordings: dict[str, dict]) -> None:
+    """Transcripts are named after the video's checksum, so a deleted or changed
+    video leaves its old one behind."""
+    keep = {entry["checksum"][:16] for entry in recordings.values()}
+    for path in TRANSCRIPTS_DIR.glob("*.json"):
+        if path.name.split("-", 1)[0] not in keep:
+            path.unlink(missing_ok=True)
+            log.info("recording: removed orphan transcript %s", path.name)
 
 
 def sync(r: redis.Redis, full: bool) -> None:
     manifest = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
-    sources = {"repo": lambda prev: list_repo(),
-               "drive": list_drive if GDRIVE_API_KEY else list_local_drive}
+    drive = list_drive if GDRIVE_API_KEY else list_local_drive
+    sources = {"repo": lambda prev: list_repo(), "drive": lambda prev: drive(prev, "pdf")}
+    if FETCH_VIDEO:
+        sources["recording"] = lambda prev: drive(prev, "video")
 
     for name, lister in sources.items():
         prefix = f"{name}:"
@@ -290,6 +313,8 @@ def sync(r: redis.Redis, full: bool) -> None:
                 local.unlink()  # our own download, not a file in DRIVE_PATH
         # cleans up whatever a lost event or a wiped manifest left behind
         publish(r, {"op": "reconcile", "prefix": prefix, "keep": json.dumps(sorted(current))})
+        if name == "recording":
+            remove_orphan_transcripts(current)
 
         for source_id in previous:
             manifest.pop(source_id)

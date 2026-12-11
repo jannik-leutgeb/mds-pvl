@@ -1,0 +1,10 @@
+faster-whisper==1.2.1
+ctranslate2==4.9.2
+# 19 dropped an argument faster-whisper 1.2.1 still passes to av.open
+av==18.1.1
+onnxruntime==1.32.0
+tokenizers==0.23.3
+huggingface-hub==2.6.0
+requests==2.34.2
+redis==8.2.0
+prometheus-client==0.26.0

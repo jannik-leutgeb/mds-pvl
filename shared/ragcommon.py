@@ -21,7 +21,7 @@ def env(name: str, default: str | None = None) -> str:
 
 
 OLLAMA_URL = env("OLLAMA_URL", "http://ollama:11434").rstrip("/")
-EMBED_MODEL = env("EMBED_MODEL", "qwen3-embedding:0.6b")
+EMBED_MODEL = env("EMBED_MODEL", "embeddinggemma:300m")
 QDRANT_URL = env("QDRANT_URL", "http://qdrant:6333")
 EMBED_BATCH_SIZE = int(env("EMBED_BATCH_SIZE", "16"))
 REDIS_URL = env("REDIS_URL", "redis://redis:6379/0")
@@ -32,6 +32,9 @@ CORPUS_VERSION_KEY = "rag:corpus_version"
 INGEST_STREAM = "rag:ingest"
 DEAD_LETTER_STREAM = "rag:ingest:dead"
 INGEST_GROUP = "embedders"
+# Videos go to the transcribers first, their transcripts then to rag:ingest
+TRANSCRIBE_STREAM = "rag:transcribe"
+TRANSCRIBE_GROUP = "transcribers"
 FETCH_TRIGGER_KEY = "rag:fetch:trigger"   # LPUSH to sync now
 FETCH_STATUS_KEY = "rag:fetch:status"     # last sync per source
 # A change to any of those metadata fields, e.g. a file renamed in Drive, means
@@ -45,11 +48,23 @@ METRICS_PORT = int(env("METRICS_PORT", "9100"))
 # Ollama unloads models after 5 minutes by default, reloading takes seconds
 EMBED_KEEP_ALIVE = env("EMBED_KEEP_ALIVE", "30m")
 
-# Qwen3-Embedding wants an instruction on queries, not on documents
+# Most embedding models want a prefix on queries, some also on documents.
+# (query, document) per model family, from each model card.
 QUERY_INSTRUCTION = (
     "Given a student's question about a university course on distributed systems, "
     "retrieve passages from the course material that answer the question"
 )
+SEARCH = "Represent this sentence for searching relevant passages: "
+PREFIXES = {
+    "embeddinggemma": ("task: search result | query: ", "title: none | text: "),
+    "qwen3-embedding": (f"Instruct: {QUERY_INSTRUCTION}\nQuery: ", ""),
+    "nomic-embed-text": ("search_query: ", "search_document: "),
+    "snowflake-arctic-embed": (SEARCH, ""),
+    "snowflake-arctic-embed2": ("query: ", ""),
+    "mxbai-embed-large": (SEARCH, ""),
+    "bge-large": (SEARCH, ""),
+}
+QUERY_PREFIX, DOCUMENT_PREFIX = PREFIXES.get(EMBED_MODEL.split(":")[0], ("", ""))
 
 
 def collection_name(model: str = EMBED_MODEL) -> str:
@@ -57,8 +72,8 @@ def collection_name(model: str = EMBED_MODEL) -> str:
 
 
 def embed(texts: list[str], *, is_query: bool = False) -> list[list[float]]:
-    if is_query:
-        texts = [f"Instruct: {QUERY_INSTRUCTION}\nQuery: {t}" for t in texts]
+    prefix = QUERY_PREFIX if is_query else DOCUMENT_PREFIX
+    texts = [prefix + t for t in texts]
     vectors: list[list[float]] = []
     for start in range(0, len(texts), EMBED_BATCH_SIZE):
         batch = texts[start : start + EMBED_BATCH_SIZE]

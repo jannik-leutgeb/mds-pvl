@@ -101,27 +101,33 @@ cur = []; stat("Scrape targets up", [t('up', "{{job}}", instant=True)], 0, 31, w
 panels[-1]["fieldConfig"]["defaults"]["mappings"] = [{"type": "value", "options": {"0": {"text": "down"}, "1": {"text": "up"}}}]
 
 row("Ingestion (write path)", 34)
-cur = []; stat("Backlog", [t('max(ingest_stream_lag) + max(ingest_stream_pending)', instant=True)], 0, 35,
+cur = []; stat("Backlog", [t('max by (job) (ingest_stream_lag) + max by (job) (ingest_stream_pending)', "{{job}}", instant=True)], 0, 35,
                desc="Events waiting for a worker plus events being processed (Redis Streams consumer group).",
                thresholds={"mode": "absolute", "steps": [{"color": "green", "value": None}, {"color": "orange", "value": 1}]})
-cur = []; stat("Embedder workers", [t('count(up{job="embedder"} == 1)', instant=True)], 4, 35,
+cur = []; stat("Workers", [t('count by (job) (up{job=~"embedder|transcriber"} == 1)', "{{job}}", instant=True)], 4, 35,
                desc="Replicas found via DNS: docker compose up --scale embedder=N")
 cur = []; stat("Dead letters", [t('max(ingest_dead_letters)', instant=True)], 8, 35,
                desc="Events that failed MAX_ATTEMPTS times: inspect with XRANGE rag:ingest:dead - +",
                thresholds={"mode": "absolute", "steps": [{"color": "green", "value": None}, {"color": "red", "value": 1}]})
 cur = []; stat("Last successful sync", [t('time() - fetch_last_success_timestamp_seconds', "{{source}}", instant=True)], 12, 35, w=8,
-               unit="s", decimals=0, desc="Age of the last successful sync per source. Drive is missing while GDRIVE_API_KEY is empty.",
+               unit="s", decimals=0, desc="Age of the last successful sync per source.",
                thresholds={"mode": "absolute", "steps": [{"color": "green", "value": None}, {"color": "orange", "value": 3600}]})
 cur = []; stat("Files mirrored", [t('fetch_files', "{{source}}", instant=True)], 20, 35, w=4)
 cur = []; ts("Ingestion events per minute by outcome", [
-                t('sum by (op, outcome) (rate(ingest_jobs_total[$__rate_interval])) * 60', "{{op}} {{outcome}}")],
-             0, 39, w=8, desc="indexed / unchanged / stale / deleted = done · retry = backing service down · failed / dead = bad event")
-cur = []; ts("Backlog", [t('max(ingest_stream_lag)', "not yet delivered"),
-                         t('max(ingest_stream_pending)', "being processed")], 8, 39, w=8,
+                t('sum by (job, outcome) (rate(ingest_jobs_total[$__rate_interval])) * 60', "{{job}} {{outcome}}")],
+             0, 39, w=8, desc="indexed / unchanged / transcribed / cached / stale / deleted = done · retry = dependency down or source busy · failed / dead = bad event")
+cur = []; ts("Backlog", [t('max by (job) (ingest_stream_lag)', "{{job}} not yet delivered"),
+                         t('max by (job) (ingest_stream_pending)', "{{job}} being processed")], 8, 39, w=8,
              desc="Stop the embedder and sync: the backlog grows. Start it (or scale it): it drains.")
 cur = []; ts("Time per ingestion event p95", [
                 t('histogram_quantile(0.95, sum by (le, kind) (rate(ingest_job_seconds_bucket[$__rate_interval])))', "{{kind}}")],
              16, 39, w=8, unit="s")
+cur = []; ts("Transcription speed", [
+                t('sum(rate(transcribe_audio_seconds_total[30m])) / sum(rate(transcribe_busy_seconds_total[30m]))', "x realtime")],
+             0, 47, w=12, unit="short",
+             desc="Seconds of audio per second of work, over the last 30 minutes. Below 1, transcription falls behind the recordings.")
+cur = []; ts("Audio transcribed", [t('sum(transcribe_audio_seconds_total) / 3600', "hours")], 12, 47, w=12, unit="short",
+             desc="Hours of recordings transcribed since the transcribers started.")
 
 json.dump({"uid": "lecture-rag", "title": "Lecture RAG", "tags": ["rag", "semantic-cache"],
            "timezone": "browser", "schemaVersion": 41, "version": 1, "editable": False,

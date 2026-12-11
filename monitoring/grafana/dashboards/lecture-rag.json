@@ -1144,8 +1144,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(ingest_stream_lag) + max(ingest_stream_pending)",
-          "legendFormat": "",
+          "expr": "max by (job) (ingest_stream_lag) + max by (job) (ingest_stream_pending)",
+          "legendFormat": "{{job}}",
           "refId": "A",
           "instant": true,
           "range": false
@@ -1190,7 +1190,7 @@
     {
       "id": 21,
       "type": "stat",
-      "title": "Embedder workers",
+      "title": "Workers",
       "description": "Replicas found via DNS: docker compose up --scale embedder=N",
       "datasource": {
         "type": "prometheus",
@@ -1208,8 +1208,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(up{job=\"embedder\"} == 1)",
-          "legendFormat": "",
+          "expr": "count by (job) (up{job=~\"embedder|transcriber\"} == 1)",
+          "legendFormat": "{{job}}",
           "refId": "A",
           "instant": true,
           "range": false
@@ -1315,7 +1315,7 @@
       "id": 23,
       "type": "stat",
       "title": "Last successful sync",
-      "description": "Age of the last successful sync per source. Drive is missing while GDRIVE_API_KEY is empty.",
+      "description": "Age of the last successful sync per source.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1440,7 +1440,7 @@
       "id": 25,
       "type": "timeseries",
       "title": "Ingestion events per minute by outcome",
-      "description": "indexed / unchanged / stale / deleted = done \u00b7 retry = backing service down \u00b7 failed / dead = bad event",
+      "description": "indexed / unchanged / transcribed / cached / stale / deleted = done \u00b7 retry = dependency down or source busy \u00b7 failed / dead = bad event",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1457,8 +1457,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (op, outcome) (rate(ingest_jobs_total[$__rate_interval])) * 60",
-          "legendFormat": "{{op}} {{outcome}}",
+          "expr": "sum by (job, outcome) (rate(ingest_jobs_total[$__rate_interval])) * 60",
+          "legendFormat": "{{job}} {{outcome}}",
           "refId": "A"
         }
       ],
@@ -1515,8 +1515,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(ingest_stream_lag)",
-          "legendFormat": "not yet delivered",
+          "expr": "max by (job) (ingest_stream_lag)",
+          "legendFormat": "{{job}} not yet delivered",
           "refId": "A"
         },
         {
@@ -1524,8 +1524,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(ingest_stream_pending)",
-          "legendFormat": "being processed",
+          "expr": "max by (job) (ingest_stream_pending)",
+          "legendFormat": "{{job}} being processed",
           "refId": "B"
         }
       ],
@@ -1601,6 +1601,122 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Transcription speed",
+      "description": "Seconds of audio per second of work, over the last 30 minutes. Below 1, transcription falls behind the recordings.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(transcribe_audio_seconds_total[30m])) / sum(rate(transcribe_busy_seconds_total[30m]))",
+          "legendFormat": "x realtime",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Audio transcribed",
+      "description": "Hours of recordings transcribed since the transcribers started.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 47,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(transcribe_audio_seconds_total) / 3600",
+          "legendFormat": "hours",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
           "color": {
             "mode": "palette-classic"
           },
