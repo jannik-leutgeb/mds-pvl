@@ -85,7 +85,7 @@ llm = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT, ma
 cache = SemanticCache(
     url=rc.REDIS_URL,
     version_key=rc.CORPUS_VERSION_KEY,
-    threshold=float(rc.env("CACHE_THRESHOLD", "0.90")),
+    threshold=float(rc.env("CACHE_THRESHOLD", "0.93")),
     ttl=int(rc.env("CACHE_TTL", "86400")),
     enabled=rc.env("CACHE_ENABLED", "true").lower() == "true",
 )

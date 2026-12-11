@@ -15,7 +15,7 @@ x-app: &app
   restart: "no"
   environment: &app-env
     OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-    EMBED_MODEL: ${EMBED_MODEL:-embeddinggemma:300m}
+    EMBED_MODEL: ${EMBED_MODEL:-qwen3-embedding:4b}
     EMBED_KEEP_ALIVE: ${EMBED_KEEP_ALIVE:-30m}
     QDRANT_URL: http://qdrant:6333
     REDIS_URL: redis://redis:6379/0
@@ -169,7 +169,7 @@ services:
       LLM_MODEL_EXCLUDE: ${LLM_MODEL_EXCLUDE:-embed|rerank|whisper|tts|transcribe|moderation|dall-e|image}
       TOP_K: ${TOP_K:-6}
       CACHE_ENABLED: ${CACHE_ENABLED:-true}
-      CACHE_THRESHOLD: ${CACHE_THRESHOLD:-0.90}
+      CACHE_THRESHOLD: ${CACHE_THRESHOLD:-0.93}
       CACHE_TTL: ${CACHE_TTL:-86400}
       PUBLIC_URL: http://localhost:${QUERY_API_PORT:-8000}
     volumes:

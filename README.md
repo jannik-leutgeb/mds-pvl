@@ -4,7 +4,7 @@ Ask questions about the content of the *Modern Distributed Systems* lecture and 
 
 ## Run
 
-You need Docker with Compose. By default, Ollama runs in a container too, and Docker needs about 8 GB of memory. With Ollama installed on the machine itself, the stack needs only about 2 GB and answers much faster. The chat model can also be a cloud model from any provider with an OpenAI-compatible API (see [below](#where-the-models-run)).
+You need Docker with Compose. By default, Ollama runs in a container too, and Docker needs about 10 GB of memory. With Ollama installed on the machine itself, the stack needs only about 2 GB and answers much faster. The chat model can also be a cloud model from any provider with an OpenAI-compatible API (see [below](#where-the-models-run)).
 
 Both models run locally in Ollama: `qwen3-embedding:4b` for the embeddings and `qwen3:4b-instruct-2507-q4_K_M` for the answers. Why these two: see [Choosing the embedding model](#choosing-the-embedding-model) and [Choosing the chat model](#choosing-the-chat-model).
 
@@ -344,7 +344,7 @@ The embedding model decides which chunks the chat model gets to see. Every text 
 | all-minilm:22m | 0.617 | 90% | 85% | 80.3 | 12.0 | 0.03 |
 | paraphrase-multilingual:278m | 0.554 | 86% | 77% | 54.7 | 22.3 | 0.18 |
 
-`qwen3-embedding:4b` and `:8b` score highest, and 8b is no better than 4b at twice the time and memory, so 4b is the default. It answers every question, the recordings included. Its lead over `embeddinggemma:300m` is small (for 4b minus Gemma, a paired bootstrap gives a 95% interval of −0.01 to +0.07 nDCG), and it costs speed: it indexes about 20 times slower, so the first run over the course material takes about half an hour, and embedding a question takes 0.3 s instead of 0.03 s. On a smaller machine, `EMBED_MODEL=embeddinggemma:300m` answers every question too and needs a fifth of the memory. `qwen3-embedding:0.6b`, used at first, answered 85% of the recording questions. The questions and grades are not in the repo, since they quote the course material.
+`qwen3-embedding:4b` and `:8b` score highest, and 8b is no better than 4b at twice the time and memory, so 4b is the default. It answers every question, the recordings included. Its lead over `embeddinggemma:300m` is small (for 4b minus Gemma, a paired bootstrap gives a 95% interval of −0.01 to +0.07 nDCG), and it costs speed: it indexes about 20 times slower, so the first run over the course material takes about an hour on the M3 with Ollama on the machine, and embedding a question takes 0.3 s instead of 0.03 s. On a smaller machine, `EMBED_MODEL=embeddinggemma:300m` answers every question too and needs a fifth of the memory. `qwen3-embedding:0.6b`, used at first, answered 85% of the recording questions. The questions and grades are not in the repo, since they quote the course material.
 
 ## Choosing the chat model
 

@@ -21,7 +21,7 @@ def env(name: str, default: str | None = None) -> str:
 
 
 OLLAMA_URL = env("OLLAMA_URL", "http://ollama:11434").rstrip("/")
-EMBED_MODEL = env("EMBED_MODEL", "embeddinggemma:300m")
+EMBED_MODEL = env("EMBED_MODEL", "qwen3-embedding:4b")
 QDRANT_URL = env("QDRANT_URL", "http://qdrant:6333")
 EMBED_BATCH_SIZE = int(env("EMBED_BATCH_SIZE", "16"))
 REDIS_URL = env("REDIS_URL", "redis://redis:6379/0")
