@@ -6,6 +6,8 @@ Ask questions about the content of the *Modern Distributed Systems* lecture and 
 
 You need Docker with Compose. By default, Ollama runs in a container too, and Docker needs about 8 GB of memory. With Ollama installed on the machine itself, the stack needs only about 2 GB and answers much faster. The chat model can also be a cloud model from any provider with an OpenAI-compatible API (see [below](#where-the-models-run)).
 
+Both models run locally in Ollama: `qwen3-embedding:4b` for the embeddings and `qwen3:4b-instruct-2507-q4_K_M` for the answers. Why these two: see [Choosing the embedding model](#choosing-the-embedding-model) and [Choosing the chat model](#choosing-the-chat-model).
+
 The first start downloads Open WebUI (several GB) and about 3 GB of models, so it takes a while.
 
 Copy the example settings, then set `GRAFANA_ADMIN_PASSWORD` in `.env`:
@@ -173,10 +175,10 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
 - **Sources.** `REPO_URL`, `REPO_BRANCH` and `REPO_INCLUDE` (which files of the repo), `GDRIVE_FOLDER_ID`, `GDRIVE_API_KEY` and `DRIVE_PATH` (see [Slides](#slides)), `SYNC_INTERVAL` in seconds, `FETCH_VIDEO` for the [recordings](#recordings).
 - **Workers.** `CLAIM_IDLE_MS` (60000) is how long a job may run before another worker takes it over, so keep it above the longest job. `MAX_ATTEMPTS` (3) is how often a failing event is retried before it goes to the dead-letter stream.
 - **Transcription.** `WHISPER_MODEL` (`small.en`), `WHISPER_COMPUTE_TYPE` (`float32`, about twice as fast as `int8` on ARM CPUs), `WHISPER_THREADS` (all cores).
-- **Cache.** `CACHE_ENABLED` (true), `CACHE_THRESHOLD` (0.90), `CACHE_TTL` in seconds (86400), `REDIS_MAXMEMORY` (256mb). To empty the cache:
+- **Cache.** `CACHE_ENABLED` (true), `CACHE_THRESHOLD` (0.93), `CACHE_TTL` in seconds (86400), `REDIS_MAXMEMORY` (256mb). To empty the cache:
 
   ```bash
-  docker compose exec redis redis-cli FT.DROPINDEX idx:rag_cache:768 DD
+  docker compose exec redis redis-cli FT.DROPINDEX idx:rag_cache:2560 DD
   ```
 
 - **Keep-alive.** Ollama unloads a model after 5 minutes, and reloading it costs seconds. The embedding model is kept for `EMBED_KEEP_ALIVE` (30m). For the chat model in a native Ollama, run this and restart the Ollama app:
@@ -284,7 +286,7 @@ Many students ask the same question in different words. The question gets embedd
 
 - A cached answer only counts for the same chat model, embedding model and corpus version. The embedder bumps the version on every index change, so new material invalidates old answers. Entries also expire after `CACHE_TTL`.
 - Only the first question of a chat is cached. Follow-ups depend on the conversation.
-- The threshold of 0.90 is measured. With `embeddinggemma:300m`, different questions on the same topic score up to 0.86 ("scale a stateful service" vs. "… a stateless service"), so 0.90 keeps a margin. Close rewordings score 0.91–0.99 and hit; looser ones score lower and go the normal way. The value depends on the embedding model, so measure again after changing it.
+- The threshold of 0.93 is measured. With `qwen3-embedding:4b`, different questions on the same topic score up to 0.90 ("what is the twelve-factor app" vs. "what does its config factor say"), so 0.93 keeps a margin. Close rewordings score 0.97–0.99 and hit; looser ones score lower and go the normal way. The value depends on the embedding model: with `embeddinggemma:300m`, use 0.90.
 - The sources block in the chat marks a cached answer and shows the similarity.
 - If Redis is down, the cache is skipped for 30 s at a time. Answers get slower, not wrong.
 
@@ -308,6 +310,66 @@ The query API exposes metrics at `/metrics`, the fetcher and every worker on por
 | `ingest_stream_lag`, `ingest_stream_pending`, `ingest_dead_letters` | Backlog of each consumer group (label `job`) |
 | `transcribe_audio_seconds_total`, `transcribe_busy_seconds_total` | Audio transcribed and time spent; their ratio is the speed |
 
+## Choosing the embedding model
+
+The embedding model decides which chunks the chat model gets to see. Every text embedding model in Ollama's library was tested on the course material (`embeddinggemma-2` in two of its four sizes, which ranked identically), against the native Ollama on an Apple M3 with 16 GB:
+
+- 50 questions on slides, tutorials, docs and recordings, run against a fixed snapshot of the material (1385 chunks, December 2026).
+- Every passage in a model's top 5 was graded once: 2 = answers the question, 1 = related, 0 = not. Claude did the grading, so the chat model plays no part and every model is judged by the same grades.
+- **nDCG@5** rates the order of the top 5 (1.0 = the best possible). **Answered@5** is the share of questions with an answering passage in the top 5, i.e. questions the chat model can answer. Speed and memory come from Ollama while indexing.
+- The top three ran three times each and returned the same top 5 every time.
+
+| Model | nDCG@5 | Answered@5 | Recordings answered | Chunks/s | Query ms | Memory GB |
+|---|---|---|---|---|---|---|
+| qwen3-embedding:8b | 0.810 | 98% | 92% | 0.4 | 613.5 | 5.73 |
+| **qwen3-embedding:4b** | 0.809 | 100% | 100% | 1.0 | 287.0 | 3.12 |
+| embeddinggemma:300m | 0.778 | 100% | 100% | 19.0 | 27.4 | 0.69 |
+| snowflake-arctic-embed2:568m | 0.765 | 100% | 100% | 9.5 | 34.7 | 0.69 |
+| snowflake-arctic-embed:137m | 0.761 | 98% | 92% | 23.0 | 27.9 | 0.34 |
+| snowflake-arctic-embed:335m | 0.751 | 96% | 92% | 9.5 | 33.5 | 0.63 |
+| snowflake-arctic-embed:110m | 0.743 | 98% | 92% | 23.0 | 27.4 | 0.19 |
+| bge-m3:567m | 0.733 | 100% | 100% | 9.4 | 32.9 | 0.69 |
+| mxbai-embed-large:335m | 0.722 | 100% | 100% | 9.5 | 32.0 | 0.63 |
+| bge-large:335m | 0.722 | 100% | 100% | 9.5 | 35.3 | 0.63 |
+| embeddinggemma-2:270m | 0.716 | 98% | 100% | 15.5 | 23.7 | 0.35 |
+| embeddinggemma-2:740m | 0.716 | 98% | 100% | 21.4 | 21.7 | 1.27 |
+| nomic-embed-text | 0.712 | 98% | 100% | 27.8 | 25.3 | 0.34 |
+| nomic-embed-text-v2-moe | 0.699 | 98% | 100% | 26.2 | 33.4 | 0.59 |
+| snowflake-arctic-embed:33m | 0.690 | 96% | 100% | 83.4 | 12.7 | 0.05 |
+| qwen3-embedding:0.6b | 0.673 | 96% | 85% | 10.7 | 43.7 | 1.24 |
+| granite-embedding:30m | 0.663 | 92% | 85% | 94.3 | 11.2 | 0.03 |
+| granite-embedding:278m | 0.654 | 90% | 77% | 30.1 | 24.5 | 0.19 |
+| snowflake-arctic-embed:22m | 0.648 | 94% | 85% | 97.4 | 12.1 | 0.03 |
+| all-minilm:33m | 0.636 | 94% | 92% | 64.6 | 11.7 | 0.05 |
+| all-minilm:22m | 0.617 | 90% | 85% | 80.3 | 12.0 | 0.03 |
+| paraphrase-multilingual:278m | 0.554 | 86% | 77% | 54.7 | 22.3 | 0.18 |
+
+`qwen3-embedding:4b` and `:8b` score highest, and 8b is no better than 4b at twice the time and memory, so 4b is the default. It answers every question, the recordings included. Its lead over `embeddinggemma:300m` is small (for 4b minus Gemma, a paired bootstrap gives a 95% interval of −0.01 to +0.07 nDCG), and it costs speed: it indexes about 20 times slower, so the first run over the course material takes about half an hour, and embedding a question takes 0.3 s instead of 0.03 s. On a smaller machine, `EMBED_MODEL=embeddinggemma:300m` answers every question too and needs a fifth of the memory. `qwen3-embedding:0.6b`, used at first, answered 85% of the recording questions. The questions and grades are not in the repo, since they quote the course material.
+
+## Choosing the chat model
+
+The chat model only has to answer from the passages it gets, so a small one may be enough. Eleven local models up to 27B parameters were tested on the same 50 questions, against the native Ollama on the M3 with nothing else running:
+
+- Every model got the same top 6 passages of `embeddinggemma:300m` (the embedding model at the time) and the query API's own prompt (temperature 0.2), so only the chat model differs.
+- Claude graded each answer without knowing the model: **Correct** (right and complete), **Faithful** (nothing beyond the passages) and **Citations** (cites passages that support it). **Score** is the mean of correct (0–2) / 2.
+- Each answer could take up to 300 s. Answers that took longer count as wrong.
+
+| Model | Score | Correct | Faithful | Citations | Median s |
+|---|---|---|---|---|---|
+| bonsai-2:27b | 1.00 | 100% | 100% | 100% | 178.0 |
+| ornith-1.5:9b | 0.98 | 98% | 98% | 98% | 59.1 |
+| qwen3:14b | 0.97 | 96% | 96% | 98% | 147.1 |
+| phi4:14b | 0.97 | 96% | 90% | 98% | 100.9 |
+| gemma4:e4b | 0.97 | 96% | 96% | 98% | 40.8 |
+| gemma4:12b | 0.97 | 96% | 100% | 98% | 93.5 |
+| ministral-3:14b | 0.96 | 92% | 88% | 100% | 72.1 |
+| **qwen3:4b-instruct-2507-q4_K_M** | 0.94 | 90% | 92% | 96% | 16.0 |
+| nemotron-3.5-bolt:e4b | 0.93 | 88% | 94% | 98% | 27.8 |
+| qwen3.5:9b | 0.80 | 80% | 100% | 80% | 212.6 |
+| granite4.2:8b | 0.80 | 80% | 100% | 80% | 181.5 |
+
+Nearly every model answers nearly every question, so speed decides. `qwen3:4b-instruct` answers in 16 s (at most 30 s), well within `LLM_TIMEOUT`. `gemma4:e4b` is the best step up, but it takes about 2.5 times as long, and its gain is three questions: a paired bootstrap puts it at 0.00 to +0.07 over qwen3:4b. The larger models need one to three minutes per answer, because they barely fit into 16 GB and the Mac starts swapping. `qwen3.5:9b` and `granite4.2:8b` reason at length before answering and ran out of time on 10 questions each; every answer they did finish was correct.
+
 ## Versions
 
-All images and models are pinned, no `latest` tags: `ollama/ollama:0.40.21`, `qdrant/qdrant:v1.20.3`, `ghcr.io/open-webui/open-webui:v0.14.0`, `redis:8.12.1`, `prom/prometheus:v3.16.0`, `grafana/grafana:13.3.2`, `python:3.14.10-slim-trixie`, `embeddinggemma:300m`, `qwen3:4b-instruct-2507-q4_K_M`, Whisper `small.en` at a fixed Hugging Face revision. Python packages are pinned in each service's `requirements.txt`.
+All images and models are pinned, no `latest` tags: `ollama/ollama:0.40.21`, `qdrant/qdrant:v1.20.3`, `ghcr.io/open-webui/open-webui:v0.14.0`, `redis:8.12.1`, `prom/prometheus:v3.16.0`, `grafana/grafana:13.3.2`, `python:3.14.10-slim-trixie`, `qwen3-embedding:4b`, `qwen3:4b-instruct-2507-q4_K_M`, Whisper `small.en` at a fixed Hugging Face revision. Python packages are pinned in each service's `requirements.txt`.
