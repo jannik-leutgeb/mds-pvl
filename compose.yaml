@@ -6,17 +6,14 @@
 # Chat UI on :8085, query API on :8000 (/docs), Qdrant on :6333, Prometheus on
 # :9090, Grafana on :3000.
 #
-# The Ollama container only runs with COMPOSE_PROFILES=ollama. Otherwise point
-# OLLAMA_URL to an Ollama running elsewhere, e.g. natively on the Mac.
+# The models run in Docker Model Runner, which Compose starts from the top-level
+# models element (needs Docker Desktop or the Model Runner plugin).
 
 name: lecture-rag
 
 x-app: &app
   restart: "no"
   environment: &app-env
-    OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-    EMBED_MODEL: ${EMBED_MODEL:-qwen3-embedding:4b}
-    EMBED_KEEP_ALIVE: ${EMBED_KEEP_ALIVE:-30m}
     QDRANT_URL: http://qdrant:6333
     REDIS_URL: redis://redis:6379/0
     SOURCES_DIR: /sources
@@ -29,33 +26,6 @@ x-embedder-build: &embedder-build
     dockerfile: services/embedder/Dockerfile
 
 services:
-  ollama:
-    profiles: [ollama]
-    image: ollama/ollama:0.40.21
-    volumes:
-      - ollama-models:/root/.ollama
-    environment:
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    restart: unless-stopped
-
-  # Pulls missing models through Ollama's API, so it works without the Ollama image
-  model-init:
-    <<: [*app, *embedder-build]
-    command: ["python", "ensure_models.py"]
-    environment:
-      <<: *app-env
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
-      LLM_MODEL: ${LLM_MODEL:-qwen3:4b-instruct-2507-q4_K_M}
-    depends_on:
-      ollama:
-        condition: service_healthy
-        required: false   # only exists with the ollama profile
-
   qdrant:
     image: qdrant/qdrant:v1.20.3
     ports:
@@ -116,12 +86,14 @@ services:
       <<: *app-env
       CLAIM_IDLE_MS: ${CLAIM_IDLE_MS:-60000}
       MAX_ATTEMPTS: ${MAX_ATTEMPTS:-3}
+    models: &embedding
+      embedding:
+        endpoint_var: EMBED_URL
+        model_var: EMBED_MODEL
     volumes:
       - sources:/sources:ro
       - ${DRIVE_PATH:-./drive}:/sources/local:ro
     depends_on:
-      model-init:
-        condition: service_completed_successfully
       qdrant:
         condition: service_healthy
       redis:
@@ -161,8 +133,9 @@ services:
       - "${QUERY_API_PORT:-8000}:8000"
     environment:
       <<: *app-env
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
-      LLM_MODEL: ${LLM_MODEL:-qwen3:4b-instruct-2507-q4_K_M}
+      # empty: the local chat model below
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-180}
       LLM_MODELS: ${LLM_MODELS:-}
@@ -172,6 +145,11 @@ services:
       CACHE_THRESHOLD: ${CACHE_THRESHOLD:-0.93}
       CACHE_TTL: ${CACHE_TTL:-86400}
       PUBLIC_URL: http://localhost:${QUERY_API_PORT:-8000}
+    models:
+      <<: *embedding
+      llm:
+        endpoint_var: LOCAL_LLM_URL
+        model_var: LOCAL_LLM_MODEL
     volumes:
       - sources:/sources:ro   # slides for /files
       - ${DRIVE_PATH:-./drive}:/sources/local:ro
@@ -206,7 +184,7 @@ services:
       ENABLE_OPENAI_API: "True"
       OPENAI_API_BASE_URL: http://query-api:8000/v1
       OPENAI_API_KEY: unused
-      DEFAULT_MODELS: lecture-rag/${LLM_MODEL:-qwen3:4b-instruct-2507-q4_K_M}
+      DEFAULT_MODELS: lecture-rag/${LLM_MODEL:-${LOCAL_LLM_MODEL:-ai/qwen3:4b-instruct-2507-q4_K_M}}
       ENABLE_TITLE_GENERATION: "False"
       ENABLE_TAGS_GENERATION: "False"
       ENABLE_FOLLOW_UP_GENERATION: "False"
@@ -265,8 +243,18 @@ services:
       - prometheus
     restart: unless-stopped
 
+# Pulled on the first start and run by Docker Model Runner (llama.cpp, on the
+# GPU with Docker Desktop on Apple Silicon). Loaded on the first request.
+models:
+  embedding:
+    model: ${EMBED_MODEL:-ai/qwen3-embedding:4b-q4_K_M}
+    context_size: 8192
+    runtime_flags: ["--embeddings"]
+  llm:
+    model: ${LOCAL_LLM_MODEL:-ai/qwen3:4b-instruct-2507-q4_K_M}
+    context_size: 8192
+
 volumes:
-  ollama-models:
   qdrant-data:
   sources:
   whisper-models:

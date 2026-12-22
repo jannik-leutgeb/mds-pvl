@@ -197,7 +197,7 @@ def main() -> int:
             r.setnx(rc.CORPUS_VERSION_KEY, 1)
             break
         except TRANSIENT as exc:
-            log.warning("Waiting for Redis, Qdrant and Ollama: %s", exc)
+            log.warning("Waiting for Redis, Qdrant and Model Runner: %s", exc)
             time.sleep(5)
 
     ctx = {"redis": r, "qdrant": qdrant, "collection": collection}

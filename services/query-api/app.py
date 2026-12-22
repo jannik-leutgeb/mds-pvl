@@ -37,9 +37,10 @@ from cache import CacheHit, CacheUnavailable, SemanticCache
 rc.setup_logging()
 log = logging.getLogger("query-api")
 
-LLM_BASE_URL = rc.env("LLM_BASE_URL", "http://ollama:11434/v1")
-LLM_MODEL = rc.env("LLM_MODEL", "qwen3:4b-instruct-2507-q4_K_M")
-LLM_API_KEY = rc.env("LLM_API_KEY", "") or "unused"  # Ollama ignores it, but the client needs one
+# Empty: the local chat model that Compose starts in Docker Model Runner
+LLM_BASE_URL = rc.openai_base(rc.env("LLM_BASE_URL", "") or rc.env("LOCAL_LLM_URL", rc.MODEL_RUNNER_URL))
+LLM_MODEL = rc.env("LLM_MODEL", "") or rc.env("LOCAL_LLM_MODEL", "ai/qwen3:4b-instruct-2507-q4_K_M")
+LLM_API_KEY = rc.env("LLM_API_KEY", "") or "unused"  # Model Runner ignores it, but the client needs one
 LLM_TIMEOUT = float(rc.env("LLM_TIMEOUT", "180"))
 LLM_TEMPERATURE = float(rc.env("LLM_TEMPERATURE", "0.2"))
 TOP_K = int(rc.env("TOP_K", "6"))
@@ -50,7 +51,6 @@ LLM_MODELS = [m.strip() for m in rc.env("LLM_MODELS", "").split(",") if m.strip(
 LLM_MODEL_EXCLUDE = re.compile(rc.env(
     "LLM_MODEL_EXCLUDE", r"embed|rerank|whisper|tts|transcribe|moderation|dall-e|image"), re.I)
 MODEL_LIST_TTL = float(rc.env("MODEL_LIST_TTL", "60"))
-LLM_IS_LOCAL_OLLAMA = LLM_BASE_URL.rstrip("/") == f"{rc.OLLAMA_URL}/v1"
 
 COLLECTION = rc.collection_name()
 # where the browser reaches this API, for the slide links
@@ -148,22 +148,10 @@ _model_cache: tuple[float, list[str]] = (0.0, [])
 
 
 def discover_models() -> list[str]:
-    """Chat models of the LLM endpoint.
-
-    Ollama reports the capabilities of each model, so embedding models can be
-    left out exactly. Other endpoints are filtered by model name.
-    """
-    if LLM_IS_LOCAL_OLLAMA:
-        tags = requests.get(f"{rc.OLLAMA_URL}/api/tags", timeout=5)
-        tags.raise_for_status()
-        models = []
-        for name in sorted(m["name"] for m in tags.json()["models"]):
-            show = requests.post(f"{rc.OLLAMA_URL}/api/show", json={"model": name}, timeout=5)
-            caps = show.json().get("capabilities", []) if show.ok else []
-            if "completion" in caps and "embedding" not in caps:
-                models.append(name)
-        return models
-    return sorted(m.id for m in llm.models.list() if not LLM_MODEL_EXCLUDE.search(m.id))
+    """Chat models of the LLM endpoint, embedding models etc. left out by name."""
+    # Model Runner lists docker.io/ai/..., but takes ai/... like everywhere else
+    ids = {m.id.removeprefix("docker.io/") for m in llm.models.list()}
+    return sorted(i for i in ids if not LLM_MODEL_EXCLUDE.search(i))
 
 
 def available_models() -> list[str]:

@@ -4,11 +4,11 @@ Ask questions about the content of the *Modern Distributed Systems* lecture and 
 
 ## Run
 
-You need Docker with Compose. By default, Ollama runs in a container too, and Docker needs about 10 GB of memory. With Ollama installed on the machine itself, the stack needs only about 2 GB and answers much faster. The chat model can also be a cloud model from any provider with an OpenAI-compatible API (see [below](#where-the-models-run)).
+You need Docker Compose 2.38 or newer and [Docker Model Runner](https://docs.docker.com/ai/model-runner/), which runs the models: in Docker Desktop 4.41 or newer, turn on *Settings → AI → Enable Docker Model Runner*; on Linux, install the `docker-model-plugin`. The containers need about 2 GB of memory, the models another 6 GB. The chat model can also be a cloud model from any provider with an OpenAI-compatible API (see [below](#where-the-models-run)).
 
-Both models run locally in Ollama: `qwen3-embedding:4b` for the embeddings and `qwen3:4b-instruct-2507-q4_K_M` for the answers. Why these two: see [Choosing the embedding model](#choosing-the-embedding-model) and [Choosing the chat model](#choosing-the-chat-model).
+Both models run locally: `ai/qwen3-embedding:4b-q4_K_M` for the embeddings and `ai/qwen3:4b-instruct-2507-q4_K_M` for the answers. Why these two: see [Choosing the embedding model](#choosing-the-embedding-model) and [Choosing the chat model](#choosing-the-chat-model).
 
-The first start downloads Open WebUI (several GB) and about 3 GB of models, so it takes a while.
+The first start downloads Open WebUI (several GB) and 5 GB of models, so it takes a while.
 
 Copy the example settings, then set `GRAFANA_ADMIN_PASSWORD` in `.env`:
 
@@ -67,23 +67,16 @@ They then come from the same place as the slides: the Drive folder with an API k
 
 ### Where the models run
 
-- **Ollama in a container** (default): self-contained, but CPU only on macOS, so an answer takes 70–90 s on an M3.
-- **Ollama on the machine** ([ollama.com](https://ollama.com)): uses the GPU, an answer takes 10–20 s, and Docker needs far less memory. Remove `COMPOSE_PROFILES` from `.env` and set:
+Both models are declared in the top-level `models` element of `compose.yaml`. Compose pulls them on the first start, and Docker Model Runner loads each one on its first request. It runs them with llama.cpp outside the containers: on Apple Silicon on the GPU, on Linux with an NVIDIA GPU there, otherwise on the CPU. Compose passes each service the address and name of its model (`EMBED_URL`, `EMBED_MODEL`, `LOCAL_LLM_URL`, `LOCAL_LLM_MODEL`).
 
-  ```dotenv
-  OLLAMA_URL=http://host.docker.internal:11434
-  LLM_BASE_URL=http://host.docker.internal:11434/v1
-  ```
-
-- **Cloud chat model:** any provider with an OpenAI-compatible API, no code changes. Embeddings still run on Ollama, either way above. The retrieved lecture passages are sent to the provider.
+- **Local** (default): `EMBED_MODEL` and `LOCAL_LLM_MODEL` in `.env` pick the models, any GGUF model from Docker Hub's `ai/` namespace or Hugging Face (`hf.co/...`).
+- **Cloud chat model:** any provider with an OpenAI-compatible API, no code changes. Embeddings still run locally. The retrieved lecture passages are sent to the provider.
 
   ```dotenv
   LLM_BASE_URL=https://<provider>/v1
   LLM_MODEL=<model>
   LLM_API_KEY=<secret>
   ```
-
-Missing Ollama models are pulled automatically.
 
 ## Try it
 
@@ -100,7 +93,7 @@ The same through the OpenAI-compatible API that the chat UI uses:
 
 ```bash
 curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
-  -d '{"model": "lecture-rag/qwen3:4b-instruct-2507-q4_K_M", "messages": [{"role": "user", "content": "Explain the CAP theorem."}]}' \
+  -d '{"model": "lecture-rag/ai/qwen3:4b-instruct-2507-q4_K_M", "messages": [{"role": "user", "content": "Explain the CAP theorem."}]}' \
   | jq -r '.choices[0].message.content'
 ```
 
@@ -170,7 +163,7 @@ The Grafana dashboard shows all of this live: requests, cache hits, latency per 
 
 Everything is set in `.env`; [.env.example](.env.example) lists all options with their defaults.
 
-- **Chat model.** `LLM_MODEL` is the default. The model picker in the chat lists every chat model installed in Ollama, so a model added with `ollama pull` shows up within a minute. `LLM_MODELS` fixes the list instead.
+- **Chat model.** `LLM_MODEL` is the default, or `LOCAL_LLM_MODEL` if it is empty. The model picker in the chat lists every chat model in Docker Model Runner, so a model added with `docker model pull` shows up within a minute. `LLM_MODELS` fixes the list instead.
 - **Where the models run:** see [above](#where-the-models-run).
 - **Sources.** `REPO_URL`, `REPO_BRANCH` and `REPO_INCLUDE` (which files of the repo), `GDRIVE_FOLDER_ID`, `GDRIVE_API_KEY` and `DRIVE_PATH` (see [Slides](#slides)), `SYNC_INTERVAL` in seconds, `FETCH_VIDEO` for the [recordings](#recordings).
 - **Workers.** `CLAIM_IDLE_MS` (60000) is how long a job may run before another worker takes it over, so keep it above the longest job. `MAX_ATTEMPTS` (3) is how often a failing event is retried before it goes to the dead-letter stream.
@@ -181,11 +174,7 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
   docker compose exec redis redis-cli FT.DROPINDEX idx:rag_cache:2560 DD
   ```
 
-- **Keep-alive.** Ollama unloads a model after 5 minutes, and reloading it costs seconds. The embedding model is kept for `EMBED_KEEP_ALIVE` (30m). For the chat model in a native Ollama, run this and restart the Ollama app:
-
-  ```bash
-  launchctl setenv OLLAMA_KEEP_ALIVE 30m
-  ```
+- **Context size.** 8192 tokens for both models (`context_size` in `compose.yaml`).
 
 ## Data and secrets
 
@@ -194,7 +183,7 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
 - Nothing from the lecture material is in this repo. Files in `./drive` are git-ignored; the services only mount the folder read-only. Everything the fetcher downloads (repo, Drive PDFs and videos) and the transcripts go into the `sources` volume.
 - The query API serves the slides and recordings on localhost, so that citations can open the right page or second.
 - Chat history is in the `chat-ui-data` volume, cached answers in `redis-data`, metrics in `prometheus-data` (kept 15 days), the Whisper model in `whisper-models`.
-- This deletes all of it, including the index and, with the Ollama container, the models:
+- This deletes all of it, including the index (the models stay in Docker Model Runner, `docker model rm` removes them):
 
   ```bash
   docker compose down -v
@@ -215,13 +204,14 @@ flowchart LR
   T -->|transcript event| S
   S -->|consumer group| E[embedder × N]
   V --> E
-  E -->|embed| OL[(Ollama<br/>container or native)]
+  E -->|embed| MR[(Docker Model Runner<br/>embedding + chat model)]
   E -->|upsert| QD[(Qdrant)]
   U[Browser] --> FE[Open WebUI :8085]
   FE -->|OpenAI-compatible API<br/>models lecture-rag/*| Q[query-api :8000]
-  Q -->|embed question| OL
+  Q -->|embed question| MR
   Q -->|top-k| QD
-  Q -->|OpenAI-compatible<br/>chat completions| LLM{{Ollama or cloud LLM}}
+  Q -->|OpenAI-compatible<br/>chat completions| MR
+  Q -.->|or| LLM{{cloud LLM}}
   Q <-->|semantic cache<br/>vector search| R[(Redis)]
   E -->|bump corpus version| R
   P[Prometheus :9090] -->|scrape /metrics| Q
@@ -238,11 +228,9 @@ flowchart LR
 | `embedder` | Scalable worker: chunks, embeds and writes to Qdrant |
 | `qdrant` | Vector store |
 | `redis` | Event streams, semantic cache, corpus version and locks |
-| `model-init` | Pulls missing models through Ollama's API, then exits |
-| `ollama` | Only with `COMPOSE_PROFILES=ollama` |
 | `prometheus`, `grafana` | Metrics and the dashboard |
 
-Compose starts things in order with `depends_on` conditions: models, then Redis and Qdrant, then fetcher and embedder. The query API only reports healthy once the index has content, and the chat UI waits for that.
+Compose starts things in order with `depends_on` conditions: Redis and Qdrant, then fetcher and embedder. The models aren't containers: Docker Model Runner runs them next to the stack. The query API only reports healthy once the index has content, and the chat UI waits for that.
 
 The query API offers each chat model of the LLM endpoint as its own model, `lecture-rag/<model>`, so the model picker in any OpenAI-compatible chat UI chooses which LLM answers. Follow-up questions work: retrieval uses the previous question too. Open WebUI's own background features (titles, tags, follow-up suggestions, its own RAG, web search) are off, since each would trigger another slow LLM call.
 
@@ -276,7 +264,7 @@ Delivery is at-least-once, so every step has to be safe to repeat:
 - A source that can't be listed (network down, no API key) is skipped, never treated as empty.
 - A per-source lock in Redis (30 s, renewed while the job runs) keeps two workers off the same file. The lock of a killed worker just expires.
 - While a worker runs a job, a heartbeat (`XCLAIM … JUSTID` on its own event) keeps the event from looking idle. So a 90-minute transcription is never taken over by another worker, but the job of a killed worker is, after `CLAIM_IDLE_MS`.
-- If Ollama, Qdrant or Redis are unreachable, the event is retried indefinitely. Other errors are retried `MAX_ATTEMPTS` times, then the event goes to `rag:ingest:dead`.
+- If Model Runner, Qdrant or Redis are unreachable, the event is retried indefinitely. Other errors are retried `MAX_ATTEMPTS` times, then the event goes to `rag:ingest:dead`.
 
 **Chunking.** Markdown is split by heading and linked to the GitHub anchor. PDFs become one chunk per slide, cited as "Slide 12: …" and linked to that page of the PDF (Drive's viewer can't open a given page). Repeated slides like the agenda are indexed once. Four of the eight decks are mostly images and contribute little, since there is no OCR. Transcripts become windows of 60 s that overlap by 15 s, linked to the start of the window in the video.
 
@@ -344,7 +332,7 @@ The embedding model decides which chunks the chat model gets to see. Every text 
 | all-minilm:22m | 0.617 | 90% | 85% | 80.3 | 12.0 | 0.03 |
 | paraphrase-multilingual:278m | 0.554 | 86% | 77% | 54.7 | 22.3 | 0.18 |
 
-`qwen3-embedding:4b` and `:8b` score highest, and 8b is no better than 4b at twice the time and memory, so 4b is the default. It answers every question, the recordings included. Its lead over `embeddinggemma:300m` is small (for 4b minus Gemma, a paired bootstrap gives a 95% interval of −0.01 to +0.07 nDCG), and it costs speed: it indexes about 20 times slower, so the first run over the course material takes about an hour on the M3 with Ollama on the machine, and embedding a question takes 0.3 s instead of 0.03 s. On a smaller machine, `EMBED_MODEL=embeddinggemma:300m` answers every question too and needs a fifth of the memory. `qwen3-embedding:0.6b`, used at first, answered 85% of the recording questions. The questions and grades are not in the repo, since they quote the course material.
+`qwen3-embedding:4b` and `:8b` score highest, and 8b is no better than 4b at twice the time and memory, so 4b is the default. It answers every question, the recordings included. Its lead over `embeddinggemma:300m` is small (for 4b minus Gemma, a paired bootstrap gives a 95% interval of −0.01 to +0.07 nDCG), and it costs speed: it indexes about 20 times slower, so the first run over the course material takes about an hour on the M3 with Ollama on the machine, and embedding a question takes 0.3 s instead of 0.03 s. On a smaller machine, `EMBED_MODEL=ai/embeddinggemma:bf16` (the tested `embeddinggemma:300m`) answers every question too and needs a fifth of the memory. `qwen3-embedding:0.6b`, used at first, answered 85% of the recording questions. The questions and grades are not in the repo, since they quote the course material.
 
 ## Choosing the chat model
 
@@ -370,6 +358,8 @@ The chat model only has to answer from the passages it gets, so a small one may 
 
 Nearly every model answers nearly every question, so speed decides. `qwen3:4b-instruct` answers in 16 s (at most 30 s), well within `LLM_TIMEOUT`. `gemma4:e4b` is the best step up, but it takes about 2.5 times as long, and its gain is three questions: a paired bootstrap puts it at 0.00 to +0.07 over qwen3:4b. The larger models need one to three minutes per answer, because they barely fit into 16 GB and the Mac starts swapping. `qwen3.5:9b` and `granite4.2:8b` reason at length before answering and ran out of time on 10 questions each; every answer they did finish was correct.
 
+Both tests ran on Ollama, before the switch to Docker Model Runner. Both use llama.cpp and the same Q4_K_M model files; the embeddings of both are identical.
+
 ## Versions
 
-All images and models are pinned, no `latest` tags: `ollama/ollama:0.40.21`, `qdrant/qdrant:v1.20.3`, `ghcr.io/open-webui/open-webui:v0.14.0`, `redis:8.12.1`, `prom/prometheus:v3.16.0`, `grafana/grafana:13.3.2`, `python:3.14.10-slim-trixie`, `qwen3-embedding:4b`, `qwen3:4b-instruct-2507-q4_K_M`, Whisper `small.en` at a fixed Hugging Face revision. Python packages are pinned in each service's `requirements.txt`.
+All images and models are pinned, no `latest` tags: `qdrant/qdrant:v1.20.3`, `ghcr.io/open-webui/open-webui:v0.14.0`, `redis:8.12.1`, `prom/prometheus:v3.16.0`, `grafana/grafana:13.3.2`, `python:3.14.10-slim-trixie`, `ai/qwen3-embedding:4b-q4_K_M`, `ai/qwen3:4b-instruct-2507-q4_K_M`, Whisper `small.en` at a fixed Hugging Face revision. Python packages are pinned in each service's `requirements.txt`.

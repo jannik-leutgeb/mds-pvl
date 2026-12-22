@@ -74,7 +74,7 @@ cur = []; ts("Answer time p50 / p95 by cache result", [
 cur = []; ts("Pipeline stages p95", [
                 t('histogram_quantile(0.95, sum by (le, stage) (rate(rag_stage_seconds_bucket[$__rate_interval])))', "{{stage}}"),
                 t('histogram_quantile(0.95, sum by (le) (rate(rag_generate_seconds_bucket[$__rate_interval])))', "generate (LLM)")],
-             0, 14, unit="s", desc="embed = question embedding (Ollama) · cache = Redis vector lookup · retrieve = Qdrant search · generate = chat model")
+             0, 14, unit="s", desc="embed = question embedding (Model Runner) · cache = Redis vector lookup · retrieve = Qdrant search · generate = chat model")
 cur = []; ts("LLM answer time p50 by model", [
                 t('histogram_quantile(0.5, sum by (le, model) (rate(rag_generate_seconds_bucket[$__rate_interval])))', "{{model}}")],
              12, 14, unit="s")

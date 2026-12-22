@@ -673,7 +673,7 @@
       "id": 12,
       "type": "timeseries",
       "title": "Pipeline stages p95",
-      "description": "embed = question embedding (Ollama) \u00b7 cache = Redis vector lookup \u00b7 retrieve = Qdrant search \u00b7 generate = chat model",
+      "description": "embed = question embedding (Model Runner) \u00b7 cache = Redis vector lookup \u00b7 retrieve = Qdrant search \u00b7 generate = chat model",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
