@@ -10,7 +10,7 @@ Both models run locally: `ai/qwen3-embedding:4b-q4_K_M` for the embeddings and `
 
 The first start downloads Open WebUI (several GB) and 5 GB of models, so it takes a while.
 
-Copy the example settings, then set `GRAFANA_ADMIN_PASSWORD` in `.env`:
+Copy the example settings, then set the three passwords in `.env` (`WEBUI_USER_PASSWORD`, `WEBUI_ADMIN_PASSWORD` and `GRAFANA_ADMIN_PASSWORD`):
 
 ```bash
 cp .env.example .env
@@ -26,13 +26,13 @@ Then open:
 
 | | |
 |---|---|
-| Chat | <http://localhost:8085> |
+| Chat | <http://localhost:8085> (sign in as `user@localhost` with `WEBUI_USER_PASSWORD`) |
 | Grafana dashboard | <http://localhost:3000> (no login needed to view) |
 | Query API docs | <http://localhost:8000/docs> |
 | Prometheus | <http://localhost:9090> |
 | Qdrant | <http://localhost:6333/dashboard> |
 
-On a fresh start, the chat UI comes up once the index has content, which takes a few minutes. If a port is taken, change it in `.env`.
+On a fresh start, the chat UI comes up once the index has content, which takes a few minutes. If a port is taken, change it in `.env`. All ports are open on this machine only.
 
 ### Slides
 
@@ -178,7 +178,7 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
 
 ## Data and secrets
 
-- Secrets (the Grafana password, API keys) are only in `.env`, which is git-ignored.
+- Secrets (passwords, API keys) are only in `.env`, which is git-ignored.
 - The Drive API key only goes to the fetcher, in a request header, never in a URL or log line.
 - Nothing from the lecture material is in this repo. Files in `./drive` are git-ignored; the services only mount the folder read-only. Everything the fetcher downloads (repo, Drive PDFs and videos) and the transcripts go into the `sources` volume.
 - The query API serves the slides and recordings on localhost, so that citations can open the right page or second.
@@ -221,7 +221,7 @@ flowchart LR
 
 | Service | What it does |
 |---|---|
-| `frontend` | Open WebUI, no login, talks only to the query API |
+| `frontend` | Open WebUI, talks only to the query API. You chat as a normal user; the admin account is separate, and plugins, which would run Python in the container, are off |
 | `query-api` | Answers questions (FastAPI). Speaks the OpenAI chat completions API to the UI and to the LLM, plus `/ask`, `/sync`, `/status` and `/files` for slides and videos |
 | `fetcher` | Mirrors the repo and the Drive files into the `sources` volume (or watches `./drive`) and publishes one event per changed file |
 | `transcriber` | Scalable worker: turns recordings into transcripts with timestamps |

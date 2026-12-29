@@ -29,7 +29,7 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.20.3
     ports:
-      - "${QDRANT_PORT:-6333}:6333"
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
     volumes:
       - qdrant-data:/qdrant/storage
     healthcheck:
@@ -130,7 +130,7 @@ services:
       context: .
       dockerfile: services/query-api/Dockerfile
     ports:
-      - "${QUERY_API_PORT:-8000}:8000"
+      - "127.0.0.1:${QUERY_API_PORT:-8000}:8000"
     environment:
       <<: *app-env
       # empty: the local chat model below
@@ -173,12 +173,23 @@ services:
   frontend:
     image: ghcr.io/open-webui/open-webui:v0.14.0
     ports:
-      - "${FRONTEND_PORT:-8085}:8080"
+      - "127.0.0.1:${FRONTEND_PORT:-8085}:8080"
     volumes:
-      - chat-ui-data:/app/backend/data
+      - open-webui-data:/app/backend/data
+      - ./services/frontend/create_user.py:/create_user.py:ro
+    post_start:
+      - command: ["python3", "/create_user.py"]
     environment:
       WEBUI_NAME: Lecture RAG
-      WEBUI_AUTH: "False"                 # single user, no login
+      WEBUI_AUTH: "True"                  # without a login every visitor is an admin
+      WEBUI_ADMIN_EMAIL: admin@localhost
+      WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD:?set WEBUI_ADMIN_PASSWORD in .env}
+      WEBUI_USER_EMAIL: user@localhost    # the account to chat with, created by create_user.py
+      WEBUI_USER_PASSWORD: ${WEBUI_USER_PASSWORD:?set WEBUI_USER_PASSWORD in .env}
+      ENABLE_SIGNUP: "False"
+      DEFAULT_USER_ROLE: user
+      BYPASS_MODEL_ACCESS_CONTROL: "True" # normal users may use the model
+      ENABLE_PLUGINS: "False"             # nobody, not even the admin, can run Python on the server
       ENABLE_PERSISTENT_CONFIG: "False"   # env vars win over settings saved in the UI
       ENABLE_OLLAMA_API: "False"
       ENABLE_OPENAI_API: "True"
@@ -214,7 +225,7 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -224,7 +235,7 @@ services:
   grafana:
     image: grafana/grafana:13.3.2
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
@@ -258,7 +269,7 @@ volumes:
   qdrant-data:
   sources:
   whisper-models:
-  chat-ui-data:
+  open-webui-data:
   redis-data:
   prometheus-data:
   grafana-data:
