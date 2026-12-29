@@ -33,7 +33,7 @@ from qdrant_client.models import (
 
 import ragcommon as rc
 from chunking import chunk_markdown
-from slides import chunk_pdf
+from slides import SLIDES_VERSION, chunk_pdf
 from streamworker import Stale, StreamWorker, lock
 from transcripts import chunk_transcript
 
@@ -69,7 +69,10 @@ def indexed(client: QdrantClient, collection: str, source_id: str) -> dict | Non
 
 
 def meta_hash(ev: dict) -> str:
-    return hashlib.sha256(json.dumps(rc.meta(ev), sort_keys=True).encode()).hexdigest()[:16]
+    meta = rc.meta(ev)
+    if ev["kind"] == "pdf":
+        meta["slides_version"] = SLIDES_VERSION
+    return hashlib.sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def indexed_sources(client: QdrantClient, collection: str) -> set[str]:
@@ -132,7 +135,7 @@ def upsert(ctx: dict, ev: dict) -> str:
 
     points = build_points(ev, raw, checksum)
     if not points and current is None:
-        # nothing stored before either, e.g. a deck that is only images
+        # nothing stored before either, e.g. a deck that is only drawings
         log.info("no text    %s", ev["source_id"])
         return "unchanged"
     if points:
@@ -140,7 +143,10 @@ def upsert(ctx: dict, ev: dict) -> str:
     # delete the old version only once the new one is in
     client.delete(collection, wait=True, points_selector=FilterSelector(filter=Filter(
         must=[FieldCondition(key="source_id", match=MatchValue(value=ev["source_id"]))],
-        must_not=[FieldCondition(key="checksum", match=MatchValue(value=checksum))],
+        must_not=[Filter(must=[
+            FieldCondition(key="checksum", match=MatchValue(value=checksum)),
+            FieldCondition(key="meta", match=MatchValue(value=meta_hash(ev))),
+        ])],
     )))
     CHUNKS_WRITTEN.labels(ev["kind"]).inc(len(points))
     log.info("indexed    %s (%d chunks)", ev["source_id"], len(points))

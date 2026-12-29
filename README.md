@@ -266,7 +266,7 @@ Delivery is at-least-once, so every step has to be safe to repeat:
 - While a worker runs a job, a heartbeat (`XCLAIM … JUSTID` on its own event) keeps the event from looking idle. So a 90-minute transcription is never taken over by another worker, but the job of a killed worker is, after `CLAIM_IDLE_MS`.
 - If Model Runner, Qdrant or Redis are unreachable, the event is retried indefinitely. Other errors are retried `MAX_ATTEMPTS` times, then the event goes to `rag:ingest:dead`.
 
-**Chunking.** Markdown is split by heading and linked to the GitHub anchor. PDFs become one chunk per slide, cited as "Slide 12: …" and linked to that page of the PDF (Drive's viewer can't open a given page). Repeated slides like the agenda are indexed once. Four of the eight decks are mostly images and contribute little, since there is no OCR. Transcripts become windows of 60 s that overlap by 15 s, linked to the start of the window in the video.
+**Chunking.** Markdown is split by heading and linked to the GitHub anchor. PDFs become one chunk per slide, cited as "Slide 12: …" and linked to that page of the PDF (Drive's viewer can't open a given page). Repeated slides like the agenda are indexed once. Slides that are only images, like screenshots, go through OCR (Tesseract, on the CPU). It keeps only the words it is sure about, so hand-drawn sketches still contribute little. Transcripts become windows of 60 s that overlap by 15 s, linked to the start of the window in the video.
 
 ### Semantic cache
 
