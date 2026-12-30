@@ -1,4 +1,4 @@
-FROM python:3.14.10-slim-trixie
+FROM python:3.15.3-slim-trixie
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \

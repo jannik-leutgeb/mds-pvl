@@ -24,6 +24,7 @@ from urllib.parse import quote, urlparse
 import redis
 import requests
 from fastapi import FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI, OpenAIError
@@ -80,6 +81,9 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Lecture RAG – query API", version="0.4.0", lifespan=lifespan)
+# the sync button in Grafana calls this API from the browser
+app.add_middleware(CORSMiddleware, allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+                   allow_methods=["POST"], allow_headers=["*"])
 qdrant = QdrantClient(url=rc.QDRANT_URL, timeout=10)
 llm = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT, max_retries=1)
 cache = SemanticCache(
@@ -109,6 +113,7 @@ RETRIEVAL_TOP_SCORE = Histogram(
     "rag_retrieval_top_score", "Similarity of the best retrieved chunk",
     buckets=(0.3, 0.4, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.9, 1.0))
 LLM_ERRORS = Counter("rag_llm_errors_total", "Failed LLM calls", ["model"])
+ERRORS = Counter("rag_errors_total", "Questions that failed before the LLM", ["stage"])  # embed|retrieve
 CACHE_THRESHOLD_GAUGE = Gauge("rag_cache_threshold", "Configured similarity threshold for a hit")
 CACHE_THRESHOLD_GAUGE.set(cache.threshold)
 # Start the common series at 0, otherwise rate() misses their first event.
@@ -120,6 +125,8 @@ for _stage in ("embed", "cache", "retrieve"):
     STAGE_SECONDS.labels(_stage)
 GENERATE_SECONDS.labels(LLM_MODEL)
 LLM_ERRORS.labels(LLM_MODEL)
+for _stage in ("embed", "retrieve"):
+    ERRORS.labels(_stage)
 
 
 def _safe(fn):
@@ -198,7 +205,8 @@ def timed(timings: dict, stage: str, fn, *args, **kwargs):
         return fn(*args, **kwargs)
     finally:
         timings[stage] = time.perf_counter() - t
-        STAGE_SECONDS.labels(stage).observe(timings[stage])
+        if stage != "generate":  # has its own metric, by model
+            STAGE_SECONDS.labels(stage).observe(timings[stage])
 
 
 def prepare(query: str, model: str, top_k: int, cacheable: bool) -> Prepared:
@@ -207,6 +215,7 @@ def prepare(query: str, model: str, top_k: int, cacheable: bool) -> Prepared:
     try:
         vector = timed(timings, "embed", rc.embed, [query], is_query=True)[0]
     except requests.RequestException as exc:
+        ERRORS.labels("embed").inc()
         log.error("Embedding failed: %s", exc)
         raise HTTPException(503, "Embedding service unavailable") from exc
 
@@ -232,6 +241,7 @@ def prepare(query: str, model: str, top_k: int, cacheable: bool) -> Prepared:
         p.hits = timed(timings, "retrieve", lambda: qdrant.query_points(
             COLLECTION, query=vector, limit=top_k, with_payload=True).points)
     except Exception as exc:
+        ERRORS.labels("retrieve").inc()
         log.error("Retrieval failed: %s", exc)
         raise HTTPException(503, "Vector store unavailable") from exc
     if p.hits:

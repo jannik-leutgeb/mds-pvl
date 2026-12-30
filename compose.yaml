@@ -20,14 +20,14 @@ x-app: &app
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-embedder-build: &embedder-build
-  image: ${IMAGE_PREFIX:-lecture-rag}-embedder:${IMAGE_TAG:-0.6.0}
+  image: ${IMAGE_PREFIX:-ghcr.io/jannik-leutgeb/lecture-rag}-embedder:${IMAGE_TAG:-0.7.0}
   build:
     context: .
     dockerfile: services/embedder/Dockerfile
 
 services:
   qdrant:
-    image: qdrant/qdrant:v1.20.3
+    image: qdrant/qdrant:v1.21.0
     ports:
       - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
     volumes:
@@ -42,7 +42,7 @@ services:
 
   # volatile-lru only evicts keys with a TTL: cache entries, never the corpus version
   redis:
-    image: redis:8.12.1
+    image: redis:8.12.2
     command: ["redis-server", "--appendonly", "yes",
               "--maxmemory", "${REDIS_MAXMEMORY:-256mb}", "--maxmemory-policy", "volatile-lru"]
     volumes:
@@ -56,7 +56,7 @@ services:
 
   # the only service that gets the Drive API key
   fetcher:
-    image: ${IMAGE_PREFIX:-lecture-rag}-fetcher:${IMAGE_TAG:-0.6.0}
+    image: ${IMAGE_PREFIX:-ghcr.io/jannik-leutgeb/lecture-rag}-fetcher:${IMAGE_TAG:-0.7.0}
     build:
       context: .
       dockerfile: services/fetcher/Dockerfile
@@ -102,7 +102,7 @@ services:
 
   # Only busy with FETCH_VIDEO=true. Loads the Whisper model on its first job.
   transcriber:
-    image: ${IMAGE_PREFIX:-lecture-rag}-transcriber:${IMAGE_TAG:-0.6.0}
+    image: ${IMAGE_PREFIX:-ghcr.io/jannik-leutgeb/lecture-rag}-transcriber:${IMAGE_TAG:-0.7.0}
     build:
       context: .
       dockerfile: services/transcriber/Dockerfile
@@ -125,7 +125,7 @@ services:
     restart: unless-stopped
 
   query-api:
-    image: ${IMAGE_PREFIX:-lecture-rag}-query-api:${IMAGE_TAG:-0.6.0}
+    image: ${IMAGE_PREFIX:-ghcr.io/jannik-leutgeb/lecture-rag}-query-api:${IMAGE_TAG:-0.7.0}
     build:
       context: .
       dockerfile: services/query-api/Dockerfile
@@ -171,7 +171,7 @@ services:
   # Open WebUI, talking only to the query API. Everything that would call the LLM
   # in the background (titles, tags, follow-ups) or bring its own RAG is off.
   frontend:
-    image: ghcr.io/open-webui/open-webui:v0.14.0
+    image: ghcr.io/open-webui/open-webui:v0.14.3
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8085}:8080"
     volumes:
@@ -219,7 +219,7 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -233,7 +233,7 @@ services:
 
   # Anyone can view the dashboards, editing needs the admin login
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.1
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
@@ -260,7 +260,8 @@ models:
   embedding:
     model: ${EMBED_MODEL:-ai/qwen3-embedding:4b-q4_K_M}
     context_size: 8192
-    runtime_flags: ["--embeddings"]
+    # some embedding models, like embeddinggemma, need a whole chunk in one batch (default 512 tokens)
+    runtime_flags: ["--embeddings", "--ubatch-size", "2048"]
   llm:
     model: ${LOCAL_LLM_MODEL:-ai/qwen3:4b-instruct-2507-q4_K_M}
     context_size: 8192

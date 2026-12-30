@@ -156,7 +156,7 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Median answer time \u00b7 hit",
+      "title": "Median time \u00b7 hit",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -217,7 +217,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Median answer time \u00b7 miss",
+      "title": "Median time \u00b7 miss",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -287,7 +287,7 @@
       "gridPos": {
         "x": 16,
         "y": 1,
-        "w": 3,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -318,7 +318,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "none",
           "color": {
             "mode": "thresholds"
           },
@@ -345,9 +345,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 19,
+        "x": 20,
         "y": 1,
-        "w": 3,
+        "w": 4,
         "h": 4
       },
       "targets": [
@@ -378,7 +378,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "none",
           "color": {
             "mode": "thresholds"
           },
@@ -398,17 +398,17 @@
     {
       "id": 8,
       "type": "stat",
-      "title": "Corpus version",
-      "description": "Bumped by the embedder whenever the index changes; older cached answers stop matching.",
+      "title": "Services",
+      "description": "Prometheus can reach the service's metrics endpoint. One entry per replica.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 22,
-        "y": 1,
-        "w": 2,
-        "h": 4
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 3
       },
       "targets": [
         {
@@ -416,8 +416,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rag_corpus_version",
-          "legendFormat": "",
+          "expr": "up{job!=\"prometheus\"}",
+          "legendFormat": "{{job}}",
           "refId": "A",
           "instant": true,
           "range": false
@@ -446,11 +446,28 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "blue",
+                "color": "red",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "down"
+                },
+                "1": {
+                  "text": "up"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       }
@@ -462,7 +479,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 8,
         "w": 24,
         "h": 1
       },
@@ -472,14 +489,14 @@
       "id": 10,
       "type": "timeseries",
       "title": "Questions per minute by cache result",
-      "description": "hit = answered from the semantic cache \u00b7 miss = retrieval + LLM, then cached \u00b7 skip = follow-up question (not cacheable) \u00b7 error = Redis down, cache bypassed",
+      "description": "hit = answered from the semantic cache \u00b7 miss = retrieval + LLM, then cached \u00b7 skip = follow-up question (not cacheable) \u00b7 disabled = CACHE_ENABLED=false \u00b7 error = Redis down, cache bypassed",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 9,
         "w": 12,
         "h": 8
       },
@@ -517,6 +534,9 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "normal",
               "group": "A"
@@ -613,7 +633,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 6,
+        "y": 9,
         "w": 12,
         "h": 8
       },
@@ -623,7 +643,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, cache) (rate(rag_request_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le, cache) (rate(rag_request_seconds_bucket[$__rate_interval]))) >= 0",
           "legendFormat": "p50 {{cache}}",
           "refId": "A"
         },
@@ -632,7 +652,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, cache) (rate(rag_request_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, cache) (rate(rag_request_seconds_bucket[$__rate_interval]))) >= 0",
           "legendFormat": "p95 {{cache}}",
           "refId": "B"
         }
@@ -660,6 +680,9 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -673,14 +696,14 @@
       "id": 12,
       "type": "timeseries",
       "title": "Pipeline stages p95",
-      "description": "embed = question embedding (Model Runner) \u00b7 cache = Redis vector lookup \u00b7 retrieve = Qdrant search \u00b7 generate = chat model",
+      "description": "Logarithmic scale. embed = question embedding (Model Runner) \u00b7 cache = Redis vector lookup \u00b7 retrieve = Qdrant search \u00b7 generate = chat model",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 17,
         "w": 12,
         "h": 8
       },
@@ -699,8 +722,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(rag_generate_seconds_bucket[$__rate_interval])))",
-          "legendFormat": "generate (LLM)",
+          "expr": "histogram_quantile(0.95, sum by (le, model) (rate(rag_generate_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "generate {{model}}",
           "refId": "B"
         }
       ],
@@ -727,6 +750,10 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -739,15 +766,15 @@
     {
       "id": 13,
       "type": "timeseries",
-      "title": "LLM answer time p50 by model",
-      "description": "",
+      "title": "Errors per minute",
+      "description": "embed = Model Runner unreachable \u00b7 retrieve = Qdrant unreachable. Without Redis, questions are still answered, just slower.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 17,
         "w": 12,
         "h": 8
       },
@@ -757,9 +784,27 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, model) (rate(rag_generate_seconds_bucket[$__rate_interval])))",
-          "legendFormat": "{{model}}",
+          "expr": "sum by (stage) (rate(rag_errors_total[$__rate_interval])) * 60",
+          "legendFormat": "{{stage}} failed",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (model) (rate(rag_llm_errors_total[$__rate_interval])) * 60",
+          "legendFormat": "LLM {{model}}",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(rag_requests_total{cache=\"error\"}[$__rate_interval])) * 60",
+          "legendFormat": "cache bypassed (Redis down)",
+          "refId": "C"
         }
       ],
       "options": {
@@ -775,7 +820,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "short",
           "color": {
             "mode": "palette-classic"
           },
@@ -785,6 +830,9 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -801,7 +849,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 25,
         "w": 24,
         "h": 1
       },
@@ -818,8 +866,8 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
-        "w": 8,
+        "y": 26,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -874,6 +922,9 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -909,9 +960,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
-        "y": 23,
-        "w": 8,
+        "x": 12,
+        "y": 26,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -957,6 +1008,9 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -968,150 +1022,6 @@
     },
     {
       "id": 17,
-      "type": "timeseries",
-      "title": "Errors per minute",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 23,
-        "w": 8,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (model) (rate(rag_llm_errors_total[$__rate_interval])) * 60",
-          "legendFormat": "LLM {{model}}",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(rate(rag_requests_total{cache=\"error\"}[$__rate_interval])) * 60",
-          "legendFormat": "cache bypassed (Redis down)",
-          "refId": "B"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 18,
-      "type": "stat",
-      "title": "Scrape targets up",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 31,
-        "w": 24,
-        "h": 3
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "up",
-          "legendFormat": "{{job}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "center"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "down"
-                },
-                "1": {
-                  "text": "up"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 19,
       "type": "row",
       "title": "Ingestion (write path)",
       "collapsed": false,
@@ -1124,195 +1034,89 @@
       "panels": []
     },
     {
-      "id": 20,
-      "type": "stat",
-      "title": "Backlog",
-      "description": "Events waiting for a worker plus events being processed (Redis Streams consumer group).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
+      "id": 18,
+      "type": "canvas",
+      "title": "Sources",
+      "description": "Checks the repo and the slides for changes right away instead of waiting for SYNC_INTERVAL. Same as POST /sync.",
       "gridPos": {
         "x": 0,
         "y": 35,
         "w": 4,
         "h": 4
       },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max by (job) (ingest_stream_lag) + max by (job) (ingest_stream_pending)",
-          "legendFormat": "{{job}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "center"
-      },
+      "targets": [],
       "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "inlineEditing": false,
+        "showAdvancedTypes": true,
+        "panZoom": false,
+        "root": {
+          "type": "frame",
+          "name": "root",
+          "background": {
+            "color": {
+              "fixed": "transparent"
+            }
           },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
+          "constraint": {
+            "horizontal": "left",
+            "vertical": "top"
+          },
+          "placement": {
+            "top": 0,
+            "left": 0,
+            "width": 100,
+            "height": 100
+          },
+          "elements": [
+            {
+              "type": "button",
+              "name": "Sync now",
+              "constraint": {
+                "horizontal": "center",
+                "vertical": "center"
               },
-              {
-                "color": "orange",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 21,
-      "type": "stat",
-      "title": "Workers",
-      "description": "Replicas found via DNS: docker compose up --scale embedder=N",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 4,
-        "y": 35,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "count by (job) (up{job=~\"embedder|transcriber\"} == 1)",
-          "legendFormat": "{{job}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "center"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 22,
-      "type": "stat",
-      "title": "Dead letters",
-      "description": "Events that failed MAX_ATTEMPTS times: inspect with XRANGE rag:ingest:dead - +",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 35,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(ingest_dead_letters)",
-          "legendFormat": "",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "auto",
-        "justifyMode": "center"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
+              "placement": {
+                "top": 0,
+                "left": 0,
+                "width": 140,
+                "height": 40
               },
-              {
-                "color": "red",
-                "value": 1
+              "background": {
+                "color": {
+                  "fixed": "transparent"
+                }
+              },
+              "config": {
+                "text": {
+                  "mode": "fixed",
+                  "fixed": "Sync now"
+                },
+                "align": "center",
+                "size": 14,
+                "style": {
+                  "variant": "primary"
+                },
+                "api": {
+                  "endpoint": "http://localhost:8000/sync",
+                  "method": "POST",
+                  "data": "{}",
+                  "contentType": "application/json",
+                  "queryParams": [],
+                  "headerParams": [],
+                  "successMessage": "Sync requested"
+                }
               }
-            ]
-          }
-        },
-        "overrides": []
+            }
+          ]
+        }
       }
     },
     {
-      "id": 23,
+      "id": 19,
       "type": "stat",
       "title": "Last successful sync",
       "description": "Age of the last successful sync per source.",
@@ -1321,9 +1125,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 4,
         "y": 35,
-        "w": 8,
+        "w": 6,
         "h": 4
       },
       "targets": [
@@ -1377,7 +1181,7 @@
       }
     },
     {
-      "id": 24,
+      "id": 20,
       "type": "stat",
       "title": "Files mirrored",
       "description": "",
@@ -1386,9 +1190,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 20,
+        "x": 10,
         "y": 35,
-        "w": 4,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -1437,10 +1241,198 @@
       }
     },
     {
-      "id": 25,
+      "id": 21,
+      "type": "stat",
+      "title": "Workers",
+      "description": "Replicas found via DNS: docker compose up --scale embedder=N",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 35,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (job) (up{job=~\"embedder|transcriber\"} == 1)",
+          "legendFormat": "{{job}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 22,
+      "type": "stat",
+      "title": "Backlog",
+      "description": "Events waiting for a worker plus events being processed (Redis Streams consumer group).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 35,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (job) (ingest_stream_lag) + max by (job) (ingest_stream_pending)",
+          "legendFormat": "{{job}}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 23,
+      "type": "stat",
+      "title": "Dead letters",
+      "description": "Events that failed MAX_ATTEMPTS times: inspect with XRANGE rag:ingest:dead - +",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 21,
+        "y": 35,
+        "w": 3,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ingest_dead_letters)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 24,
       "type": "timeseries",
-      "title": "Ingestion events per minute by outcome",
-      "description": "indexed / unchanged / transcribed / cached / stale / deleted = done \u00b7 retry = dependency down or source busy \u00b7 failed / dead = bad event",
+      "title": "Changes found by sync",
+      "description": "New, changed and deleted files. failed sync = a source was unreachable; its index stays as it is.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1457,9 +1449,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (job, outcome) (rate(ingest_jobs_total[$__rate_interval])) * 60",
-          "legendFormat": "{{job}} {{outcome}}",
+          "expr": "sum by (change) (increase(fetch_changes_total[$__rate_interval]))",
+          "legendFormat": "{{change}}",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(fetch_runs_total{status!=\"ok\"}[$__rate_interval]))",
+          "legendFormat": "failed sync",
+          "refId": "B"
         }
       ],
       "options": {
@@ -1485,19 +1486,83 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "changed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "deleted"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failed sync"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
-      "id": 26,
+      "id": 25,
       "type": "timeseries",
-      "title": "Backlog",
+      "title": "Backlog over time",
       "description": "Stop the embedder and sync: the backlog grows. Start it (or scale it): it drains.",
       "datasource": {
         "type": "prometheus",
@@ -1552,6 +1617,70 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Ingestion events per minute by outcome",
+      "description": "indexed / unchanged / reconciled / transcribed / cached / stale / deleted / absent / empty = done \u00b7 retry = dependency down or source busy \u00b7 failed / dead = bad event",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 39,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (job, outcome) (rate(ingest_jobs_total[$__rate_interval])) * 60",
+          "legendFormat": "{{job}} {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1571,9 +1700,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
-        "y": 39,
-        "w": 8,
+        "x": 0,
+        "y": 47,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -1610,6 +1739,9 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"
@@ -1623,13 +1755,13 @@
       "id": 28,
       "type": "timeseries",
       "title": "Transcription speed",
-      "description": "Seconds of audio per second of work, over the last 30 minutes. Below 1, transcription falls behind the recordings.",
+      "description": "Seconds of audio per second of work, over the last 30 minutes. Below 1, transcription falls behind the recordings. Empty without FETCH_VIDEO=true.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 47,
         "w": 12,
         "h": 8
@@ -1668,64 +1800,9 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            }
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 29,
-      "type": "timeseries",
-      "title": "Audio transcribed",
-      "description": "Hours of recordings transcribed since the transcribers started.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 47,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(transcribe_audio_seconds_total) / 3600",
-          "legendFormat": "hours",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "spanNulls": true,
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "none",
               "group": "A"

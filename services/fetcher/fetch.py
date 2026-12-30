@@ -10,7 +10,6 @@ import fnmatch
 import hashlib
 import json
 import logging
-import os
 import re
 import signal
 import subprocess
@@ -356,6 +355,12 @@ def main() -> int:
 
     if not once:
         start_http_server(rc.METRICS_PORT)
+    # start at 0, otherwise rate() misses the first event
+    for name in ("repo", "drive", *(["recording"] if FETCH_VIDEO else [])):
+        for status in ("ok", "skipped", "error"):
+            RUNS.labels(name, status)
+        for change in ("new", "changed", "deleted"):
+            CHANGES.labels(name, change)
     log.info("Drive: %s", "Drive API" if GDRIVE_API_KEY else f"local folder {LOCAL_DRIVE} (no GDRIVE_API_KEY)")
     # must be longer than the 5 s BLPOP below, redis-py would use the connect timeout
     r = redis.Redis.from_url(rc.REDIS_URL, decode_responses=True, socket_connect_timeout=5,

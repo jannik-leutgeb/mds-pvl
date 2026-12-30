@@ -2,6 +2,64 @@
 
 Ask questions about the content of the *Modern Distributed Systems* lecture and get answers that cite their sources: the section of the lecture notes or tutorial, the slide, opened at the right page, or the recording, at the right second. Everything runs locally with Docker Compose. PVL project.
 
+## What it demonstrates
+
+Answering questions about documents has a slow side and a fast one. Reading, transcribing and embedding the material takes hours; a question should be answered in seconds. The project shows how to split the two into services that scale, fail and recover on their own:
+
+| Pattern | Where | See it |
+|---|---|---|
+| Asynchronous messaging | The fetcher publishes changes to a Redis Stream, workers process them in the background | Stop the embedder: events wait, and it catches up after a restart |
+| Horizontal scaling | Several workers share a stream through a consumer group | `--scale embedder=3` |
+| Failure and recovery | A worker confirms an event only when it is done, so a killed worker's event goes to another one; repeating it does no harm | Kill a worker in the middle of a job |
+| Semantic caching | Similar questions get the stored answer from Redis, without a call to the LLM | Ask the same thing in other words: about 0.1 s |
+| Eventual consistency | New material shows up after a delay, and cached answers from before it no longer count | Change a file in `./drive` and sync |
+| Observability | Every service exports metrics to Prometheus | Grafana shows latency, cache hits, backlog and errors live |
+
+The commands for all of this are in [Try it](#try-it).
+
+**Why this topic:** the lecture's content is spread over notes, slides and hours of recordings, which are hard to search. A question-answering system for it is useful in itself, and it needs many of the patterns from the lecture for a real reason: without a queue, one long recording would block everything else, and without a cache, every repeated question would cost another slow LLM call.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  GH[GitHub<br/>maeddes/hft-26-winter] -->|git fetch| F[fetcher]
+  GD[Google Drive<br/>or ./drive] -->|Drive API v3<br/>or folder| F
+  F --> V[(volume: sources)]
+  F -->|one event per change| S[[Redis Stream<br/>rag:ingest]]
+  F -->|videos| TS[[Redis Stream<br/>rag:transcribe]]
+  TS -->|consumer group| T[transcriber × N]
+  V --> T
+  T -->|transcript| V
+  T -->|transcript event| S
+  S -->|consumer group| E[embedder × N]
+  V --> E
+  E -->|embed| MR[(Docker Model Runner<br/>embedding + chat model)]
+  E -->|upsert| QD[(Qdrant)]
+  U[Browser] --> FE[Open WebUI :8085]
+  FE -->|OpenAI-compatible API<br/>models lecture-rag/*| Q[query-api :8000]
+  Q -->|embed question| MR
+  Q -->|top-k| QD
+  Q -->|OpenAI-compatible<br/>chat completions| MR
+  Q -.->|or| LLM{{cloud LLM}}
+  Q <-->|semantic cache<br/>vector search| R[(Redis)]
+  E -->|bump corpus version| R
+  P[Prometheus :9090] -->|scrape /metrics| Q
+  P -->|scrape| F & E & T & QD
+  G[Grafana :3000] --> P
+```
+
+| Service | What it does |
+|---|---|
+| `frontend` | Open WebUI, talks only to the query API. You chat as a normal user; the admin account is separate, and plugins, which would run Python in the container, are off |
+| `query-api` | Answers questions (FastAPI). Speaks the OpenAI chat completions API to the UI and to the LLM, plus `/ask`, `/sync`, `/status` and `/files` for slides and videos |
+| `fetcher` | Mirrors the repo and the Drive files into the `sources` volume (or watches `./drive`) and publishes one event per changed file |
+| `transcriber` | Scalable worker: turns recordings into transcripts with timestamps |
+| `embedder` | Scalable worker: chunks, embeds and writes to Qdrant |
+| `qdrant` | Vector store |
+| `redis` | Event streams, semantic cache, corpus version and locks |
+| `prometheus`, `grafana` | Metrics and the dashboard |
+
 ## Run
 
 You need Docker Compose 2.38 or newer and [Docker Model Runner](https://docs.docker.com/ai/model-runner/), which runs the models: in Docker Desktop 4.41 or newer, turn on *Settings → AI → Enable Docker Model Runner*; on Linux, install the `docker-model-plugin`. The containers need about 2 GB of memory, the models another 6 GB. The chat model can also be a cloud model from any provider with an OpenAI-compatible API (see [below](#where-the-models-run)).
@@ -20,6 +78,12 @@ Start the stack:
 
 ```bash
 docker compose up --build
+```
+
+This builds our own services from source. Without `--build`, Compose pulls their images from the GitHub registry (x86 and ARM) and only builds what it can't pull:
+
+```bash
+docker compose up
 ```
 
 Then open:
@@ -67,7 +131,7 @@ They then come from the same place as the slides: the Drive folder with an API k
 
 ### Where the models run
 
-Both models are declared in the top-level `models` element of `compose.yaml`. Compose pulls them on the first start, and Docker Model Runner loads each one on its first request. It runs them with llama.cpp outside the containers: on Apple Silicon on the GPU, on Linux with an NVIDIA GPU there, otherwise on the CPU. Compose passes each service the address and name of its model (`EMBED_URL`, `EMBED_MODEL`, `LOCAL_LLM_URL`, `LOCAL_LLM_MODEL`).
+Both models are declared in the top-level `models` element of `compose.yaml`. Compose pulls them on the first start, and Docker Model Runner loads each one on its first request. It runs them with llama.cpp outside the containers: on Apple Silicon on the GPU, on Linux with an NVIDIA GPU there, otherwise on the CPU. Without a GPU, answers are slow: about 100 s on a server with 8 cores, so on a smaller machine raise `LLM_TIMEOUT` (180 s) or use a cloud chat model. Compose passes each service the address and name of its model (`EMBED_URL`, `EMBED_MODEL`, `LOCAL_LLM_URL`, `LOCAL_LLM_MODEL`).
 
 - **Local** (default): `EMBED_MODEL` and `LOCAL_LLM_MODEL` in `.env` pick the models, any GGUF model from Docker Hub's `ai/` namespace or Hugging Face (`hf.co/...`).
 - **Cloud chat model:** any provider with an OpenAI-compatible API, no code changes. Embeddings still run locally. The retrieved lecture passages are sent to the provider.
@@ -99,7 +163,7 @@ curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
 
 Ingestion runs in the background and can be poked at.
 
-Sync now instead of waiting for `SYNC_INTERVAL` (15 min):
+Sync now instead of waiting for `SYNC_INTERVAL` (15 min), with the *Sync now* button in the Grafana dashboard or from the command line:
 
 ```bash
 curl -X POST localhost:8000/sync
@@ -157,7 +221,7 @@ With two transcribers, a running transcription is not taken over by the idle one
 docker compose up -d --scale transcriber=2 transcriber
 ```
 
-The Grafana dashboard shows all of this live: requests, cache hits, latency per step, stream lag, worker jobs and transcription speed.
+The Grafana dashboard shows all of this live: requests, cache hits, latency per step, errors, stream lag, worker jobs and transcription speed. Its *Sync now* button calls the query API on port 8000; if you change `QUERY_API_PORT`, change the address in `monitoring/grafana/build_dashboard.py` too and run the script.
 
 ## Configuration
 
@@ -182,53 +246,14 @@ Everything is set in `.env`; [.env.example](.env.example) lists all options with
 - The Drive API key only goes to the fetcher, in a request header, never in a URL or log line.
 - Nothing from the lecture material is in this repo. Files in `./drive` are git-ignored; the services only mount the folder read-only. Everything the fetcher downloads (repo, Drive PDFs and videos) and the transcripts go into the `sources` volume.
 - The query API serves the slides and recordings on localhost, so that citations can open the right page or second.
-- Chat history is in the `chat-ui-data` volume, cached answers in `redis-data`, metrics in `prometheus-data` (kept 15 days), the Whisper model in `whisper-models`.
+- Chat accounts and history are in the `open-webui-data` volume, cached answers in `redis-data`, metrics in `prometheus-data` (kept 15 days), the Whisper model in `whisper-models`.
 - This deletes all of it, including the index (the models stay in Docker Model Runner, `docker model rm` removes them):
 
   ```bash
   docker compose down -v
   ```
 
-## Architecture
-
-```mermaid
-flowchart LR
-  GH[GitHub<br/>maeddes/hft-26-winter] -->|git fetch| F[fetcher]
-  GD[Google Drive<br/>or ./drive] -->|Drive API v3<br/>or folder| F
-  F --> V[(volume: sources)]
-  F -->|one event per change| S[[Redis Stream<br/>rag:ingest]]
-  F -->|videos| TS[[Redis Stream<br/>rag:transcribe]]
-  TS -->|consumer group| T[transcriber × N]
-  V --> T
-  T -->|transcript| V
-  T -->|transcript event| S
-  S -->|consumer group| E[embedder × N]
-  V --> E
-  E -->|embed| MR[(Docker Model Runner<br/>embedding + chat model)]
-  E -->|upsert| QD[(Qdrant)]
-  U[Browser] --> FE[Open WebUI :8085]
-  FE -->|OpenAI-compatible API<br/>models lecture-rag/*| Q[query-api :8000]
-  Q -->|embed question| MR
-  Q -->|top-k| QD
-  Q -->|OpenAI-compatible<br/>chat completions| MR
-  Q -.->|or| LLM{{cloud LLM}}
-  Q <-->|semantic cache<br/>vector search| R[(Redis)]
-  E -->|bump corpus version| R
-  P[Prometheus :9090] -->|scrape /metrics| Q
-  P -->|scrape| F & E & T & QD
-  G[Grafana :3000] --> P
-```
-
-| Service | What it does |
-|---|---|
-| `frontend` | Open WebUI, talks only to the query API. You chat as a normal user; the admin account is separate, and plugins, which would run Python in the container, are off |
-| `query-api` | Answers questions (FastAPI). Speaks the OpenAI chat completions API to the UI and to the LLM, plus `/ask`, `/sync`, `/status` and `/files` for slides and videos |
-| `fetcher` | Mirrors the repo and the Drive files into the `sources` volume (or watches `./drive`) and publishes one event per changed file |
-| `transcriber` | Scalable worker: turns recordings into transcripts with timestamps |
-| `embedder` | Scalable worker: chunks, embeds and writes to Qdrant |
-| `qdrant` | Vector store |
-| `redis` | Event streams, semantic cache, corpus version and locks |
-| `prometheus`, `grafana` | Metrics and the dashboard |
+## How it works
 
 Compose starts things in order with `depends_on` conditions: Redis and Qdrant, then fetcher and embedder. The models aren't containers: Docker Model Runner runs them next to the stack. The query API only reports healthy once the index has content, and the chat UI waits for that.
 
@@ -291,10 +316,11 @@ The query API exposes metrics at `/metrics`, the fetcher and every worker on por
 | `rag_cache_similarity` | Similarity of the closest cached question, for tuning the threshold |
 | `rag_retrieval_top_score` | Score of the best chunk; low values hint at questions the material doesn't cover |
 | `rag_llm_errors_total{model}` | Failed LLM calls |
+| `rag_errors_total{stage}` | Questions that failed before the LLM: `embed` (Model Runner) or `retrieve` (Qdrant) |
 | `rag_cache_entries`, `rag_index_chunks`, `rag_corpus_version` | State of cache and index |
-| `fetch_runs_total{source, status}`, `fetch_changes_total{source, change}` | Sync runs and changed files |
+| `fetch_runs_total{source, status}`, `fetch_changes_total{source, change}`, `fetch_duration_seconds{source}` | Sync runs, changed files and duration |
 | `fetch_last_success_timestamp_seconds{source}`, `fetch_files{source}` | Freshness and size of each source |
-| `ingest_jobs_total{op, outcome}`, `ingest_job_seconds{kind}` | Worker jobs and their duration |
+| `ingest_jobs_total{op, outcome}`, `ingest_job_seconds{kind}`, `ingest_chunks_written_total{kind}` | Worker jobs, their duration and the chunks written |
 | `ingest_stream_lag`, `ingest_stream_pending`, `ingest_dead_letters` | Backlog of each consumer group (label `job`) |
 | `transcribe_audio_seconds_total`, `transcribe_busy_seconds_total` | Audio transcribed and time spent; their ratio is the speed |
 
@@ -362,4 +388,6 @@ Both tests ran on Ollama, before the switch to Docker Model Runner. Both use lla
 
 ## Versions
 
-All images and models are pinned, no `latest` tags: `qdrant/qdrant:v1.20.3`, `ghcr.io/open-webui/open-webui:v0.14.0`, `redis:8.12.1`, `prom/prometheus:v3.16.0`, `grafana/grafana:13.3.2`, `python:3.14.10-slim-trixie`, `ai/qwen3-embedding:4b-q4_K_M`, `ai/qwen3:4b-instruct-2507-q4_K_M`, Whisper `small.en` at a fixed Hugging Face revision. Python packages are pinned in each service's `requirements.txt`.
+All images and models are pinned, no `latest` tags: `qdrant/qdrant:v1.21.0`, `ghcr.io/open-webui/open-webui:v0.14.3`, `redis:8.12.2`, `prom/prometheus:v3.17.0`, `grafana/grafana:13.4.1`, `python:3.15.3-slim-trixie` (transcriber: `3.14.11`, since `onnxruntime` has no package for 3.15 yet), `ai/qwen3-embedding:4b-q4_K_M`, `ai/qwen3:4b-instruct-2507-q4_K_M`, Whisper `small.en` at a fixed Hugging Face revision. Python packages are pinned in each service's `requirements.txt`.
+
+Our own images carry the version in `IMAGE_TAG`. Pushing a Git tag like `v0.7.0` builds them and pushes them to the registry ([images.yml](.github/workflows/images.yml)); a new version needs a new tag there and in `compose.yaml` and `.env.example`.

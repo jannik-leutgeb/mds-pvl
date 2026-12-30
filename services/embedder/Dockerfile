@@ -1,4 +1,4 @@
-FROM python:3.14.10-slim-trixie
+FROM python:3.15.3-slim-trixie
 
 # OCR for slides that are only images
 RUN apt-get update \
